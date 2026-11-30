@@ -8,7 +8,7 @@ import { Button, Spinner } from '../../components/ui'
 import { sortTables } from './TablesAdmin'
 import type { Table } from '../../types'
 
-/** Folha A4 com 6 cartões por página (logo, número da mesa e QR), pronta para imprimir ou salvar em PDF. */
+/** Folha A4 com 6 cartões por página (logo, "CARDÁPIO", QR e número da mesa), pronta para imprimir ou salvar em PDF. */
 export function QrPrintPage() {
   const [params] = useSearchParams()
   const ids = useMemo(() => new Set((params.get('ids') ?? '').split(',').filter(Boolean)), [params])
@@ -48,12 +48,13 @@ export function QrPrintPage() {
 
       <div className="mx-auto grid max-w-[190mm] grid-cols-2 gap-[6mm] print:max-w-none">
         {list.map((t) => (
-          <article key={t.id} className="flex h-[88mm] break-inside-avoid flex-col items-center justify-between rounded-[5mm] border-[0.4mm] border-navy p-[5mm] text-center text-navy">
-            <img src="/logo.svg" alt="MA Beach" className="h-[16mm] w-auto" width={2782} height={1908} />
-            {qrs[t.id] ? <img src={qrs[t.id]} alt="" className="h-[44mm] w-[44mm]" /> : <div className="h-[44mm] w-[44mm]" />}
+          <article key={t.id} className="flex h-[88mm] break-inside-avoid flex-col items-center justify-between rounded-[5mm] border-[0.4mm] border-navy p-[4mm] text-center text-navy">
+            <img src="/logo.svg" alt="MA Beach" className="h-[14mm] w-auto" width={2782} height={1908} />
+            <p className="text-[5mm] leading-none font-bold tracking-wide">CARDÁPIO</p>
+            {qrs[t.id] ? <img src={qrs[t.id]} alt="" className="h-[42mm] w-[42mm]" /> : <div className="h-[42mm] w-[42mm]" />}
             <div>
               <p className="text-[6mm] leading-none font-bold">{tableName(t.label)}</p>
-              <p className="mt-[1.5mm] text-[3mm] leading-snug">Aponte a câmera para ver o cardápio e chamar o garçom</p>
+              <p className="mt-[1.5mm] text-[2.8mm] leading-snug">Aponte a câmera para ver o cardápio e chamar o garçom</p>
             </div>
           </article>
         ))}
