@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { collection, deleteDoc, doc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore'
-import { ChevronLeft, ChevronRight, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Star, Trash2, X } from 'lucide-react'
 import { callFn, db, errorMessage, getStorageLazy } from '../../lib/firebase'
 import { col, useLiveDoc, useLiveQuery, useNow } from '../../lib/data'
 import { compressImage } from '../../lib/image'
@@ -13,7 +13,7 @@ import { PageTitle } from './AdminLayout'
 import { CourtArt, courtMark } from '../courts/CourtArt'
 import { addDays, dateOf, normalizePhone, refundPlan, slotKey, slotStart } from '../courts/rules'
 import { hourRange, longDate, maskPhone, phoneLabel, whatsappUrl } from '../courts/format'
-import { DEFAULT_CONFIG, type Booking, type Court, type CourtDay, type CourtsConfig, type Customer } from '../courts/types'
+import { DEFAULT_CONFIG, MAX_PHOTOS, type Booking, type Court, type CourtDay, type CourtPhoto, type CourtsConfig, type Customer } from '../courts/types'
 
 const admin = <R,>(data: { action: string } & Record<string, unknown>) => callFn<typeof data, R>('courtsAdmin', data)
 const TABS = [
@@ -440,23 +440,35 @@ function CourtList({ courts }: { courts: Court[] }) {
   )
 }
 
+/** Foto na tela de edição: já salva (path) ou escolhida agora (file). A primeira da lista é a capa. */
+type EditPhoto = { key: string; preview: string; saved?: CourtPhoto; file?: File }
+
 function CourtModal({ court, nextOrder, uid, onClose }: { court: Court | null; nextOrder: number; uid: string; onClose: () => void }) {
   const [name, setName] = useState(court?.name ?? '')
   const [description, setDescription] = useState(court?.description ?? '')
   const [price, setPrice] = useState(court ? moneyInput(court.price) : '')
   const [active, setActive] = useState(court?.active ?? true)
-  const [file, setFile] = useState<File | null>(null)
-  const [removePhoto, setRemovePhoto] = useState(false)
-  const [preview, setPreview] = useState<string | null>(court?.photoUrl ?? null)
+  const [photos, setPhotos] = useState<EditPhoto[]>(() => savedPhotos(court).map((p) => ({ key: p.path, preview: p.url, saved: p })))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const max = MAX_PHOTOS + 1
 
-  useEffect(() => {
-    if (!file) return
-    const url = URL.createObjectURL(file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
+  // Libera as prévias da memória ao fechar.
+  const previews = useRef<string[]>([])
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), [])
+
+  function add(files: FileList | null) {
+    setError('')
+    const list = [...(files ?? [])]
+    if (photos.length + list.length > max) setError(`Cada quadra pode ter até ${max} fotos.`)
+    const next = list.slice(0, max - photos.length).map((file) => {
+      const preview = URL.createObjectURL(file)
+      previews.current.push(preview)
+      return { key: preview, preview, file }
+    })
+    setPhotos((old) => [...old, ...next])
+  }
+  const makeCover = (key: string) => setPhotos((old) => [...old.filter((p) => p.key === key), ...old.filter((p) => p.key !== key)])
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -467,45 +479,47 @@ function CourtModal({ court, nextOrder, uid, onClose }: { court: Court | null; n
     setBusy(true)
     try {
       const id = court?.id ?? doc(collection(db, 'courts')).id
-      const oldPath = court?.photoPath ?? null
-      let photoPath = removePhoto ? null : oldPath
-      let photoUrl = removePhoto ? null : (court?.photoUrl ?? null)
-      const storageMod = file || (removePhoto && oldPath) ? await import('firebase/storage') : null
+      const kept = photos.flatMap((p) => (p.saved ? [p.saved.path] : []))
+      const removed = savedPhotos(court).filter((p) => !kept.includes(p.path))
+      const storageMod = photos.some((p) => p.file) || removed.length ? await import('firebase/storage') : null
       const storage = storageMod ? await getStorageLazy() : null
-      if (file && storageMod && storage) {
-        const blob = await compressImage(file)
-        photoPath = `courts/${id}/${Date.now()}.webp`
-        const r = storageMod.ref(storage, photoPath)
-        await storageMod.uploadBytes(r, blob, { contentType: 'image/webp', cacheControl: 'public, max-age=31536000' })
-        photoUrl = await storageMod.getDownloadURL(r)
+      const final: CourtPhoto[] = []
+      for (const [i, p] of photos.entries()) {
+        if (p.saved) {
+          final.push(p.saved)
+          continue
+        }
+        const blob = await compressImage(p.file!)
+        const path = `courts/${id}/${Date.now()}-${i}.webp`
+        const r = storageMod!.ref(storage!, path)
+        await storageMod!.uploadBytes(r, blob, { contentType: 'image/webp', cacheControl: 'public, max-age=31536000' })
+        final.push({ path, url: await storageMod!.getDownloadURL(r) })
       }
+      const [cover, ...more] = final
       await setDoc(doc(db, 'courts', id), {
         name: name.trim(),
         description: description.trim(),
         price: cents,
         order: court?.order ?? nextOrder,
         active,
-        photoPath,
-        photoUrl,
+        photoPath: cover?.path ?? null,
+        photoUrl: cover?.url ?? null,
+        photos: more,
         updatedAt: serverTimestamp(),
         updatedBy: uid,
       })
-      if (oldPath && oldPath !== photoPath && storageMod && storage) await storageMod.deleteObject(storageMod.ref(storage, oldPath)).catch(() => undefined)
+      for (const p of removed) await storageMod!.deleteObject(storageMod!.ref(storage!, p.path)).catch(() => undefined)
       onClose()
     } catch (err) {
       const msg = (err as Error).message
-      setError(msg === 'not-image' ? 'Escolha uma foto (JPG, PNG ou WebP).' : msg === 'too-big' ? 'A foto é grande demais.' : 'Não foi possível salvar. Tente de novo.')
+      setError(msg === 'not-image' ? 'Escolha fotos em JPG, PNG ou WebP.' : msg === 'too-big' ? 'Uma das fotos é grande demais.' : 'Não foi possível salvar. Tente de novo.')
       setBusy(false)
     }
   }
 
-  const pickFile = (f?: File) => {
-    if (!f) return
-    setFile(f)
-    setRemovePhoto(false)
-  }
+  const round = 'absolute flex size-9 items-center justify-center rounded-full bg-white/95 shadow'
   return (
-    <Modal open onClose={onClose} title={court ? 'Editar quadra' : 'Nova quadra'}>
+    <Modal open onClose={onClose} title={court ? 'Editar quadra' : 'Nova quadra'} wide>
       <form onSubmit={save} className="flex flex-col gap-4">
         <Field label="Nome">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={30} placeholder="Quadra 1" />}</Field>
         <Field label="Onde fica" hint="Ajuda o cliente a não errar a quadra.">
@@ -515,26 +529,42 @@ function CourtModal({ court, nextOrder, uid, onClose }: { court: Court | null; n
           {(id) => <Input id={id} value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="30,00" />}
         </Field>
         <div className="flex flex-col gap-2">
-          <p className="text-sm font-semibold">Foto</p>
-          <div className="flex items-end gap-3">
-            {preview && !removePhoto && <img src={preview} alt="" className="h-24 w-32 rounded-xl object-cover ring-1 ring-line" />}
-            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold ring-1 ring-line hover:bg-beige-200">
-              <ImagePlus className="size-4" aria-hidden /> {preview && !removePhoto ? 'Trocar' : 'Escolher foto'}
-              <input type="file" accept="image/*" className="sr-only" onChange={(e) => pickFile(e.target.files?.[0])} />
-            </label>
-            {preview && !removePhoto && (
-              <Button
-                type="button"
-                variant="danger"
-                onClick={() => {
-                  setFile(null)
-                  setRemovePhoto(true)
-                }}
-              >
-                Tirar
-              </Button>
+          <p className="text-sm font-semibold">Fotos</p>
+          <p className="text-xs text-muted">A primeira é a capa. Toque na estrela para escolher outra capa. Fotos deitadas ficam melhores.</p>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {photos.map((p, i) => (
+              <li key={p.key} className="relative overflow-hidden rounded-xl ring-1 ring-line">
+                <img src={p.preview} alt="" className="aspect-[4/3] w-full object-cover" />
+                {i === 0 ? (
+                  <span className="absolute bottom-2 left-2 rounded-full bg-navy px-2.5 py-0.5 text-xs font-semibold text-beige">Capa</span>
+                ) : (
+                  <button type="button" onClick={() => makeCover(p.key)} className={`${round} bottom-2 left-2`} aria-label="Usar como capa">
+                    <Star className="size-4" />
+                  </button>
+                )}
+                <button type="button" onClick={() => setPhotos((old) => old.filter((x) => x.key !== p.key))} className={`${round} top-2 right-2 text-danger`} aria-label="Tirar foto">
+                  <X className="size-4" />
+                </button>
+              </li>
+            ))}
+            {photos.length < max && (
+              <li>
+                <label className="flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-line text-sm font-semibold hover:bg-beige-200">
+                  <ImagePlus className="size-5" aria-hidden /> Adicionar
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      add(e.target.files)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              </li>
             )}
-          </div>
+          </ul>
         </div>
         <label className="flex items-center justify-between gap-3 rounded-xl bg-white p-3 text-sm ring-1 ring-line">
           <span>
@@ -556,6 +586,8 @@ function CourtModal({ court, nextOrder, uid, onClose }: { court: Court | null; n
     </Modal>
   )
 }
+
+const savedPhotos = (c: Court | null): CourtPhoto[] => [...(c?.photoPath && c.photoUrl ? [{ path: c.photoPath, url: c.photoUrl }] : []), ...(c?.photos ?? [])]
 
 // ---------- Clientes ----------
 

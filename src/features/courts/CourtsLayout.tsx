@@ -29,13 +29,16 @@ function Shell() {
       document.title = old
     }
   }, [])
+  // Agendar vale também dentro de uma quadra e na tela com todas juntas.
+  const onAgenda = pathname === '/quadras' || /^\/quadras\/(q|horarios)(\/|$)/.test(pathname)
+  const on = (to: string, active: boolean) => active || (to === '/quadras' && onAgenda)
   const open = config.open || profile?.tester === true
   const closedHere = ready && !open && !/^\/quadras\/(entrar|conta|meus|pagar)/.test(pathname)
 
   return (
     <div className="min-h-dvh pb-24 sm:pb-10">
       <header className="border-b border-line bg-beige">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3">
           <Link to="/quadras" aria-label="Quadras do MA Beach">
             <img src="/logo.svg" alt="MA Beach" className="h-12 w-auto" width={2782} height={1908} />
           </Link>
@@ -45,7 +48,7 @@ function Shell() {
                 key={t.to}
                 to={t.to}
                 end
-                className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-4 text-sm font-semibold ${isActive ? 'bg-navy text-beige' : 'hover:bg-beige-200'}`}
+                className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-4 text-sm font-semibold ${on(t.to, isActive) ? 'bg-navy text-beige' : 'hover:bg-beige-200'}`}
               >
                 {t.label}
               </NavLink>
@@ -59,7 +62,7 @@ function Shell() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 py-6">{!ready ? <Spinner /> : closedHere ? <Closed logged={!!user} /> : <Outlet />}</main>
+      <main className="mx-auto max-w-5xl px-4 py-6">{!ready ? <Spinner /> : closedHere ? <Closed logged={!!user} /> : <Outlet />}</main>
 
       <nav aria-label="Quadras" className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
         <div className="grid grid-cols-3">
@@ -68,11 +71,11 @@ function Shell() {
               key={t.to}
               to={t.to}
               end
-              className={({ isActive }) => `flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-semibold ${isActive ? 'text-navy' : 'text-muted'}`}
+              className={({ isActive }) => `flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-semibold ${on(t.to, isActive) ? 'text-navy' : 'text-muted'}`}
             >
               {({ isActive }) => (
                 <>
-                  <span className={`rounded-full px-4 py-1 ${isActive ? 'bg-navy text-beige' : ''}`}>
+                  <span className={`rounded-full px-4 py-1 ${on(t.to, isActive) ? 'bg-navy text-beige' : ''}`}>
                     <t.icon className="size-5" aria-hidden />
                   </span>
                   {t.label}

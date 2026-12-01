@@ -13,9 +13,16 @@ export type Court = {
   price: number
   order: number
   active: boolean
+  /** Foto de capa. */
   photoPath: string | null
   photoUrl: string | null
+  /** Mais fotos, que aparecem dentro da quadra (até 8). */
+  photos?: CourtPhoto[]
 }
+export type CourtPhoto = { path: string; url: string }
+export const MAX_PHOTOS = 8
+/** Todas as fotos da quadra, com a capa na frente. */
+export const allPhotos = (c: Court) => [...(c.photoUrl ? [c.photoUrl] : []), ...(c.photos ?? []).map((p) => p.url)]
 export type CourtDay = { date: string; slots: Slots }
 
 export type Booking = {

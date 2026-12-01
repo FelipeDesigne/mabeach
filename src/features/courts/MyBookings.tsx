@@ -40,7 +40,7 @@ export function MyBookings() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex max-w-2xl flex-col gap-5">
       <h1 className="text-2xl font-bold">Meus horários</h1>
       <div className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
         {TABS.map((t) => (
@@ -82,14 +82,14 @@ export function MyBookings() {
 }
 
 function BookingCard({ b, tab, now, onCancel }: { b: Booking; tab: Tab; now: number; onCancel: () => void }) {
-  const { config } = useCustomer()
+  const { config, courts } = useCustomer()
   const navigate = useNavigate()
   const coming = tab === 'next' && b.status === 'paid'
   const editable = coming && canStillChange(config, b.startAt.toMillis(), now)
   return (
     <li className="flex flex-col gap-4 rounded-2xl bg-white p-4 ring-1 ring-line">
       <div className="flex gap-4">
-        <CourtArt label={courtMark(b.courtName)} className="h-24 w-16 shrink-0" />
+        <CourtArt label={courtMark(b.courtName)} photoUrl={courts.find((c) => c.id === b.courtId)?.photoUrl} className="h-24 w-16 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-bold">{b.courtName}</p>
@@ -114,7 +114,7 @@ function BookingCard({ b, tab, now, onCancel }: { b: Booking; tab: Tab; now: num
       )}
       {editable && !b.change && (
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="secondary" onClick={() => navigate(`/quadras?trocar=${b.id}&dia=${b.date}`)}>
+          <Button variant="secondary" onClick={() => navigate(`/quadras/horarios?trocar=${b.id}&dia=${b.date}`)}>
             Trocar
           </Button>
           <Button variant="danger" onClick={onCancel}>

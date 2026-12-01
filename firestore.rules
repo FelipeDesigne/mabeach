@@ -240,12 +240,22 @@ service cloud.firestore {
       allow create, update: if isManager() && validCourt(request.resource.data);
 
       function validCourt(d) {
-        return d.keys().hasOnly(['name', 'description', 'price', 'order', 'active', 'photoPath', 'photoUrl', 'updatedAt', 'updatedBy'])
+        return d.keys().hasOnly(['name', 'description', 'price', 'order', 'active', 'photoPath', 'photoUrl', 'photos', 'updatedAt', 'updatedBy'])
+          && (!('photos' in d) || (d.photos is list && d.photos.size() <= 8
+            && photoAt(d.photos, 0) && photoAt(d.photos, 1) && photoAt(d.photos, 2) && photoAt(d.photos, 3)
+            && photoAt(d.photos, 4) && photoAt(d.photos, 5) && photoAt(d.photos, 6) && photoAt(d.photos, 7)))
           && str(d.name, 1, 30) && str(d.description, 0, 60) && int(d.price, 100, 1000000)
           && int(d.order, 0, 100000) && d.active is bool
           && (d.photoPath == null || (str(d.photoPath, 1, 300) && d.photoPath.matches('^courts/' + id + '/[A-Za-z0-9._-]+$')))
           && (d.photoUrl == null || (str(d.photoUrl, 1, 1000) && d.photoUrl.matches('^(https://(firebasestorage[.]googleapis[.]com|storage[.]googleapis[.]com)|http://(127[.]0[.]0[.]1|localhost):9199)/.+$')))
           && stamped(d);
+      }
+
+      // Cada foto extra aponta para um arquivo desta quadra no nosso armazenamento.
+      function photoAt(list, i) {
+        return list.size() <= i || (list[i].keys().hasOnly(['path', 'url'])
+          && str(list[i].path, 1, 300) && list[i].path.matches('^courts/' + id + '/[A-Za-z0-9._-]+$')
+          && str(list[i].url, 1, 1000) && list[i].url.matches('^(https://(firebasestorage[.]googleapis[.]com|storage[.]googleapis[.]com)|http://(127[.]0[.]0[.]1|localhost):9199)/.+$'));
       }
     }
     // Ocupação do dia (livre, guardado, reservado, bloqueado), sem dados de ninguém.

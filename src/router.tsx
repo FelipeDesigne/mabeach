@@ -27,7 +27,9 @@ const SettingsAdmin = lazy(() => import('./features/admin/SettingsAdmin').then((
 
 // Quadras: o cliente do cardápio não baixa nada daqui.
 const CourtsLayout = lazy(() => import('./features/courts/CourtsLayout').then((m) => ({ default: m.CourtsLayout })))
-const CourtsPage = lazy(() => import('./features/courts/CourtsPage').then((m) => ({ default: m.CourtsPage })))
+const CourtsHome = lazy(() => import('./features/courts/CourtsHome').then((m) => ({ default: m.CourtsHome })))
+const CourtPage = lazy(() => import('./features/courts/CourtPage').then((m) => ({ default: m.CourtPage })))
+const CourtsTable = lazy(() => import('./features/courts/CourtsTable').then((m) => ({ default: m.CourtsTable })))
 const CourtsLogin = lazy(() => import('./features/courts/CourtsLogin').then((m) => ({ default: m.CourtsLogin })))
 const PayPage = lazy(() => import('./features/courts/PayPage').then((m) => ({ default: m.PayPage })))
 const MyBookings = lazy(() => import('./features/courts/MyBookings').then((m) => ({ default: m.MyBookings })))
@@ -59,7 +61,9 @@ export const router = createBrowserRouter([
         path: '/quadras',
         element: <L><CourtsLayout /></L>,
         children: [
-          { index: true, element: <L><CourtsPage /></L> },
+          { index: true, element: <L><CourtsHome /></L> },
+          { path: 'q/:courtId', element: <L><CourtPage /></L> },
+          { path: 'horarios', element: <L><CourtsTable /></L> },
           { path: 'entrar', element: <L><CourtsLogin /></L> },
           { path: 'pagar/:paymentId', element: <L><PayPage /></L> },
           { path: 'meus', element: <L><MyBookings /></L> },

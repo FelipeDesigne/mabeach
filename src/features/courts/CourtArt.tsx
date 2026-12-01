@@ -24,5 +24,23 @@ export function CourtArt({ label, photoUrl, selected = true, className = '' }: {
   )
 }
 
+/** Capa da quadra: a foto ou, enquanto não tem, a quadra de areia deitada. */
+export function CourtCover({ name, photoUrl, className = '' }: { name: string; photoUrl: string | null; className?: string }) {
+  if (photoUrl) return <img src={photoUrl} alt={`Foto da ${name}`} className={`object-cover ${className}`} />
+  return (
+    <span className={`relative block overflow-hidden bg-sand ${className}`} style={{ backgroundImage: 'url(/img/pisos/areia.webp)', backgroundSize: '260px' }} aria-hidden>
+      <svg viewBox="0 0 120 90" className="absolute inset-0 size-full" fill="none" stroke="#081021" strokeOpacity="0.85">
+        <rect x="16" y="20" width="88" height="50" strokeWidth="1.4" />
+        <line x1="60" y1="14" x2="60" y2="76" strokeWidth="1.2" strokeDasharray="2 1.4" />
+        <circle cx="60" cy="13.5" r="1.4" fill="#081021" stroke="none" />
+        <circle cx="60" cy="76.5" r="1.4" fill="#081021" stroke="none" />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center">
+        <span className="rounded-full bg-navy px-5 py-1 text-2xl font-bold text-beige tabular-nums">{courtMark(name)}</span>
+      </span>
+    </span>
+  )
+}
+
 /** "Quadra 2" -> "2"; nomes livres usam a primeira letra. */
 export const courtMark = (name: string) => name.match(/\d+/)?.[0] ?? name.trim().charAt(0).toUpperCase()
