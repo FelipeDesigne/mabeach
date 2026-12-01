@@ -12,6 +12,17 @@ Projeto separado do app da MA Madeiras (repositório e Firebase próprios: `ma-b
 - **Painel do garçom** (`/garcom`): "Em serviço", ativar avisos no celular, lista das mesas chamando e botão "Atendido".
 - **Painel** (`/admin`): cardápio, mesas e QR codes (impressão em A4), histórico, equipe e configurações.
 
+- **Quadras** (`/quadras`): o cliente cria conta com nome, WhatsApp e senha (sem e-mail e sem código), reserva, paga, troca e cancela
+  sozinho. Painel em `/admin/quadras` (agenda, bloqueios, quadras e preços, clientes, regras).
+
+## Quadras
+
+- Regras no painel (aba Regras): horários, 1 hora por pessoa por dia, até 1 semana antes, cancelar ou trocar até 1 hora antes, 15 min para pagar.
+- Cancelou: Pix de volta ou crédito. Troca para quadra mais cara paga a diferença; mais barata vira crédito. Quem não vai perde o horário.
+- Tudo é decidido no servidor (`functions/src/courts`). A sessão do cliente é separada da sessão da equipe.
+- **Pagamento ainda simulado**: no site de verdade só reservam os celulares de `COURTS_TEST_PHONES` (em `functions/.env`, com 55 e DDD,
+  separados por vírgula; vale para contas criadas depois). Para ligar o Mercado Pago: `docs/PROMPT-MERCADO-PAGO.md`.
+
 ## Funções da equipe
 
 | Função  | Acesso |
@@ -59,6 +70,7 @@ Abra `http://localhost:5173/m/TesteMesa01abcdefgh` (cardápio da mesa 1) e `http
 
 ```bash
 npm --prefix functions test          # distribuição dos chamados (rodízio)
+npm run test:courts                  # reservas, troca, crédito, devolução e reserva dupla (emulador)
 npm run test:rules                   # regras de segurança (precisa do JAVA_TOOL_OPTIONS acima no Windows)
 ```
 

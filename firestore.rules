@@ -215,6 +215,70 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---------- Quadras ----------
+    // Reservas, pagamentos, crédito e ocupação são escritos só pelo servidor (função `courts`).
+    // O cliente das quadras tem conta sem função: cada um lê só o que é seu.
+    function isOwner() { return signedIn() && resource.data.uid == request.auth.uid; }
+
+    match /settings/courts {
+      allow read: if true;
+      allow write: if isManager() && validCourts(request.resource.data);
+
+      function validCourts(d) {
+        return d.keys().hasOnly(['open', 'firstHour', 'lastHour', 'windowDays', 'cancelLimitMin', 'holdMin', 'maxPerDay', 'contactWhatsapp', 'updatedAt', 'updatedBy'])
+          && d.open is bool
+          && int(d.firstHour, 0, 23) && int(d.lastHour, d.firstHour, 23)
+          && int(d.windowDays, 1, 60) && int(d.cancelLimitMin, 0, 2880)
+          && int(d.holdMin, 5, 60) && int(d.maxPerDay, 1, 16)
+          && d.contactWhatsapp is string && d.contactWhatsapp.matches('^(55[0-9]{10,11})?$')
+          && stamped(d);
+      }
+    }
+    match /courts/{id} {
+      allow read: if resource.data.active == true || isManager();
+      allow delete: if isManager();
+      allow create, update: if isManager() && validCourt(request.resource.data);
+
+      function validCourt(d) {
+        return d.keys().hasOnly(['name', 'description', 'price', 'order', 'active', 'photoPath', 'photoUrl', 'updatedAt', 'updatedBy'])
+          && str(d.name, 1, 30) && str(d.description, 0, 60) && int(d.price, 100, 1000000)
+          && int(d.order, 0, 100000) && d.active is bool
+          && (d.photoPath == null || (str(d.photoPath, 1, 300) && d.photoPath.matches('^courts/' + id + '/[A-Za-z0-9._-]+$')))
+          && (d.photoUrl == null || (str(d.photoUrl, 1, 1000) && d.photoUrl.matches('^(https://(firebasestorage[.]googleapis[.]com|storage[.]googleapis[.]com)|http://(127[.]0[.]0[.]1|localhost):9199)/.+$')))
+          && stamped(d);
+      }
+    }
+    // Ocupação do dia (livre, guardado, reservado, bloqueado), sem dados de ninguém.
+    match /courtDays/{date} {
+      allow get: if true;
+      allow list, write: if false;
+    }
+    match /courtBlocks/{id} {
+      allow read: if isManager();
+      allow write: if false;
+    }
+    match /bookings/{id} {
+      allow read: if isOwner() || isManager();
+      allow write: if false;
+    }
+    match /payments/{id} {
+      allow read: if isOwner() || isManager();
+      allow write: if false;
+    }
+    match /refunds/{id} {
+      allow read: if isManager();
+      allow write: if false;
+    }
+    match /customers/{uid} {
+      allow read: if isSelf(uid) || isManager();
+      allow write: if false;
+
+      match /credits/{id} {
+        allow read: if isSelf(uid) || isManager();
+        allow write: if false;
+      }
+    }
+
     // Controle interno do servidor (limites, rodízio, auditoria): o app não lê nem escreve.
     match /{document=**} {
       allow read, write: if false;

@@ -68,7 +68,8 @@ export function errorMessage(err: unknown, fallback = 'Não foi possível conclu
   const e = err as { code?: string; message?: string }
   const code = e?.code ?? ''
   if (code === 'functions/unavailable' || code === 'unavailable') return 'Sem conexão. Confira a internet e tente de novo.'
-  if (code.startsWith('functions/') && e.message && !/internal/i.test(code)) return e.message
+  // A biblioteca acrescenta o código HTTP no fim da mensagem (" [400]"): não interessa a quem usa.
+  if (code.startsWith('functions/') && e.message && !/internal/i.test(code)) return e.message.replace(/\s*\[\d{3}\]$/, '')
   if (code === 'permission-denied') return 'Você não tem permissão para isso.'
   return fallback
 }

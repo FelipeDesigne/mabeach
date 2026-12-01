@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "emulators": "firebase emulators:start --project demo-ma-beach",
     "test:rules": "firebase emulators:exec --only firestore,storage --project demo-ma-beach \"vitest run --config vitest.rules.config.ts\"",
+    "test:courts": "firebase emulators:exec --only firestore --project demo-ma-beach \"vitest run --config vitest.courts.config.ts\"",
     "test:functions": "npm --prefix functions test"
   },
   "dependencies": {
@@ -41,6 +42,7 @@
     "workbox-window": "^7.4.1"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.14.6"
+    "@grpc/grpc-js": "^1.14.6",
+    "glob": "^15.0.0"
   }
 }

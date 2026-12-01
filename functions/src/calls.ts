@@ -8,6 +8,7 @@ import { attendCallSchema, callWaiterSchema, closeTableSchema } from './lib/sche
 import { callableOptions, REGION } from './lib/options'
 import { chooseRecipients, rotationKey, type Candidate, type Routing } from './lib/routing'
 import { pushToRoles, pushToUids } from './lib/push'
+import { courtsTick } from './courts/service'
 
 export const DEFAULTS = { callCooldownMin: 5, routing: 'round_robin' as Routing, escalateAfterMin: 0, ownerAfterMin: 0, autoOffDutyHour: 5 }
 /** Chamado esquecido aberto some do painel depois deste tempo. */
@@ -282,6 +283,11 @@ async function autoOffDuty(hourSetting: number) {
  * Também faz o "fim do expediente" diário (todo mundo sai de "Em serviço").
  */
 export const escalateCalls = onSchedule({ schedule: 'every 1 minutes', region: REGION, timeZone: 'America/Sao_Paulo', memory: '256MiB' }, async () => {
+  // As quadras usam a mesma rotina (sem custo a mais) e nunca atrasam nem derrubam os chamados.
+  await Promise.all([escalate(), courtsTick().catch((err) => logger.error('courts_tick_failed', { err: String(err) }))])
+})
+
+async function escalate() {
   const ops = await db.doc('settings/ops').get()
   await autoOffDuty(Number(ops.get('autoOffDutyHour') ?? DEFAULTS.autoOffDutyHour)).catch((err) => logger.error('auto_off_duty_failed', { err: String(err) }))
   const open = await db.collection('calls').where('status', '==', 'open').get()
@@ -328,4 +334,4 @@ export const escalateCalls = onSchedule({ schedule: 'every 1 minutes', region: R
       }).catch((err) => logger.warn('push_owner_failed', { err: String(err) }))
     }
   }
-})
+}

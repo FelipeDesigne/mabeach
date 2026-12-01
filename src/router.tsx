@@ -25,6 +25,15 @@ const CounterPage = lazy(() => import('./features/counter/CounterPage').then((m)
 const ReportsAdmin = lazy(() => import('./features/admin/ReportsAdmin').then((m) => ({ default: m.ReportsAdmin })))
 const SettingsAdmin = lazy(() => import('./features/admin/SettingsAdmin').then((m) => ({ default: m.SettingsAdmin })))
 
+// Quadras: o cliente do cardápio não baixa nada daqui.
+const CourtsLayout = lazy(() => import('./features/courts/CourtsLayout').then((m) => ({ default: m.CourtsLayout })))
+const CourtsPage = lazy(() => import('./features/courts/CourtsPage').then((m) => ({ default: m.CourtsPage })))
+const CourtsLogin = lazy(() => import('./features/courts/CourtsLogin').then((m) => ({ default: m.CourtsLogin })))
+const PayPage = lazy(() => import('./features/courts/PayPage').then((m) => ({ default: m.PayPage })))
+const MyBookings = lazy(() => import('./features/courts/MyBookings').then((m) => ({ default: m.MyBookings })))
+const CourtsAccount = lazy(() => import('./features/courts/CourtsAccount').then((m) => ({ default: m.CourtsAccount })))
+const CourtsAdmin = lazy(() => import('./features/admin/CourtsAdmin').then((m) => ({ default: m.CourtsAdmin })))
+
 const L = ({ children }: { children: ReactNode }) => <Suspense fallback={<Spinner />}>{children}</Suspense>
 
 function Root() {
@@ -46,6 +55,17 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <MenuPage /> },
       { path: '/m/:tableId', element: <MenuPage /> },
+      {
+        path: '/quadras',
+        element: <L><CourtsLayout /></L>,
+        children: [
+          { index: true, element: <L><CourtsPage /></L> },
+          { path: 'entrar', element: <L><CourtsLogin /></L> },
+          { path: 'pagar/:paymentId', element: <L><PayPage /></L> },
+          { path: 'meus', element: <L><MyBookings /></L> },
+          { path: 'conta', element: <L><CourtsAccount /></L> },
+        ],
+      },
       { path: '/acesso/:token', element: <L><AccessPage /></L> },
       {
         // Telas da equipe: só em aparelho liberado pelo link de acesso (ou com a equipe já logada).
@@ -103,6 +123,7 @@ export const router = createBrowserRouter([
               { path: 'destaques', element: <L><HighlightsAdmin /></L> },
               { path: 'mesas', element: <L><TablesAdmin /></L> },
               { path: 'ambientes', element: <L><AreasAdmin /></L> },
+              { path: 'quadras', element: <L><CourtsAdmin /></L> },
               { path: 'chamados', element: <L><CallsAdmin /></L> },
               { path: 'equipe', element: <RequireRole roles={[...adminOnly]}><L><TeamAdmin /></L></RequireRole> },
               { path: 'config', element: <RequireRole roles={[...adminOnly]}><L><SettingsAdmin /></L></RequireRole> },

@@ -1,5 +1,5 @@
 import { NavLink, Outlet, Link } from 'react-router'
-import { BellRing, ChartColumn, History, LogOut, Map, Monitor, QrCode, Settings, Sparkles, UserRound, UtensilsCrossed, Users } from 'lucide-react'
+import { BellRing, ChartColumn, History, LogOut, Map, Monitor, QrCode, Settings, Sparkles, UserRound, UtensilsCrossed, Users, Volleyball } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { ROLE_LABEL } from '../../types'
 import { UpdateBanner } from '../pwa/UpdateBanner'
@@ -10,6 +10,7 @@ const LINKS = [
   { to: '/admin/destaques', label: 'Destaques', icon: Sparkles, adminOnly: false },
   { to: '/admin/mesas', label: 'Mesas e QR', icon: QrCode, adminOnly: false },
   { to: '/admin/ambientes', label: 'Ambientes e mapa', icon: Map, adminOnly: false },
+  { to: '/admin/quadras', label: 'Quadras', icon: Volleyball, adminOnly: false },
   { to: '/admin/chamados', label: 'Histórico', icon: History, adminOnly: false },
   { to: '/admin/equipe', label: 'Equipe', icon: Users, adminOnly: true },
   { to: '/admin/config', label: 'Configurações', icon: Settings, adminOnly: true },

@@ -13,6 +13,8 @@
   --color-beige-200: #efe8d9;
   /* Destaques e promoções do cardápio (sol de praia sobre o azul-marinho). */
   --color-sun: #f4c14f;
+  /* Areia das quadras (embaixo da textura, enquanto ela carrega). */
+  --color-sand: #e3cfa4;
   --color-success: #15803d;
   --color-danger: #b42318;
   /* Botão "Chamar garçom" no cardápio: o mesmo vermelho da mesa chamando no mapa do balcão. */
