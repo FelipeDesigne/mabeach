@@ -1,5 +1,6 @@
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https'
 import { FieldValue } from 'firebase-admin/firestore'
+import { getStorage } from 'firebase-admin/storage'
 import { randomInt } from 'node:crypto'
 import { adminAuth, db } from '../lib/firebase'
 import { audit, clientKey, parse, rateLimit, requireRole, requireUser } from '../lib/guard'
@@ -7,11 +8,27 @@ import { callableOptions } from '../lib/options'
 import { courtsAdminSchema, customerSchema } from './schemas'
 import { normalizePhone, weakPassword } from './rules'
 import { normalizePixKey } from './pix'
-import { approve, block, book, cancel, cancelChange, change, refuse, settleRefund, unblock } from './service'
+import { approve, attachReceipt, block, book, cancel, cancelChange, change, refuse, settleRefund, unblock } from './service'
 
 /** O celular vira um endereço interno, que nunca recebe mensagens (o cliente não precisa de e-mail). */
 const CUSTOMER_DOMAIN = 'cliente.ma-beach.web.app'
 const HOUR = 60 * 60 * 1000
+
+/** Comprovante: foto ou PDF, até 6 MB (as mesmas regras do Storage). */
+const RECEIPT_TYPE = /^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/
+const RECEIPT_MAX = 6 * 1024 * 1024
+
+/** Confere no Storage o arquivo que o cliente diz ter mandado: dele, existe, tipo e tamanho certos. */
+async function checkReceipt(uid: string, path: string) {
+  if (!new RegExp(`^receipts/${uid}/[A-Za-z0-9._-]{1,80}$`).test(path)) throw new HttpsError('invalid-argument', 'Confira o arquivo e tente de novo.')
+  const file = getStorage().bucket().file(path)
+  const [exists] = await file.exists()
+  if (!exists) throw new HttpsError('not-found', 'O arquivo não chegou. Tente enviar de novo.')
+  const [meta] = await file.getMetadata()
+  const contentType = String(meta.contentType ?? '')
+  if (!RECEIPT_TYPE.test(contentType) || Number(meta.size ?? 0) > RECEIPT_MAX) throw new HttpsError('invalid-argument', 'Envie uma foto ou um PDF de até 6 MB.')
+  return contentType
+}
 
 /** Celulares (com 55 e DDD, separados por vírgula) que testam o agendamento quando ele está fechado. */
 const isTestPhone = (phone: string) =>
@@ -78,6 +95,11 @@ export const courts = onCall(callableOptions, async (req) => {
     case 'cancelChange':
       await rateLimit(uid, 'court_cancel', 20, HOUR)
       return cancelChange(uid, input.bookingId, input.paid)
+    case 'attachReceipt': {
+      await rateLimit(uid, 'court_receipt', 20, HOUR)
+      const contentType = await checkReceipt(uid, input.path)
+      return attachReceipt(uid, input.bookingId, { path: input.path, name: input.name || 'comprovante', contentType })
+    }
   }
 })
 

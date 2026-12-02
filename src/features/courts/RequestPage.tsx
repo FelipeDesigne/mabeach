@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { doc } from 'firebase/firestore'
-import { CircleCheck, Clock, Copy, MessageCircle } from 'lucide-react'
+import { CircleCheck, Clock, Copy, FileCheck2, MessageCircle, Upload } from 'lucide-react'
 import { errorMessage } from '../../lib/firebase'
 import { money } from '../../lib/format'
 import { qrDataUrl } from '../../lib/qr'
 import { Button, Modal, Notice, Spinner } from '../../components/ui'
-import { callCourts, cDb } from './client'
+import { callCourts, cAuth, cDb, customerStorage } from './client'
+import { compressImage } from '../../lib/image'
 import { useCustomer, useDoc } from './CustomerProvider'
 import { hourRange, hoursLabel, longDate, mediumDate, whatsappUrl } from './format'
 import type { Booking, CourtRequest } from './types'
@@ -34,6 +35,7 @@ function RequestView({ b }: { b: Booking }) {
   if (b.status === 'pending' && b.request) {
     return (
       <Waiting
+        bookingId={b.id}
         title="Pague o Pix para confirmar"
         slot={b}
         req={b.request}
@@ -49,6 +51,7 @@ function RequestView({ b }: { b: Booking }) {
     const c = b.change
     return (
       <Waiting
+        bookingId={b.id}
         title="Pague a diferença para trocar"
         slot={c}
         req={c}
@@ -87,6 +90,7 @@ function RequestView({ b }: { b: Booking }) {
 }
 
 type WaitingProps = {
+  bookingId: string
   title: string
   slot: { courtName: string; date: string; hour: number; hours: number }
   req: CourtRequest
@@ -98,7 +102,7 @@ type WaitingProps = {
 }
 
 /** Esperando o MA Beach: Pix com QR e copia e cola, código do pedido e botão para mandar o comprovante. */
-function Waiting({ title, slot, req, before, whatsText, cancelLabel, onCancel, children }: WaitingProps) {
+function Waiting({ bookingId, title, slot, req, before, whatsText, cancelLabel, onCancel, children }: WaitingProps) {
   const { config } = useCustomer()
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
@@ -162,13 +166,100 @@ function Waiting({ title, slot, req, before, whatsText, cancelLabel, onCancel, c
         <Notice>O MA Beach vai combinar o pagamento com você pelo WhatsApp.</Notice>
       )}
 
-      {config.contactWhatsapp && <WhatsLink phone={config.contactWhatsapp} text={whatsText} label="Mandar o comprovante" />}
+      <ReceiptUpload bookingId={bookingId} req={req} />
       <p className="text-center text-sm text-muted">Assim que o MA Beach conferir o pagamento, a reserva aparece confirmada aqui e em Meus horários.</p>
+      {config.contactWhatsapp && (
+        <a href={whatsappUrl(config.contactWhatsapp, whatsText)} target="_blank" rel="noopener noreferrer" className="text-center text-sm font-semibold underline underline-offset-4">
+          Prefere mandar pelo WhatsApp?
+        </a>
+      )}
       {error && <Notice tone="danger">{error}</Notice>}
       <Button variant="ghost" onClick={onCancel}>
         {cancelLabel}
       </Button>
       {children}
+    </div>
+  )
+}
+
+/** Comprovante: foto (vai reduzida) ou PDF, direto do celular. O MA Beach vê no painel e confirma por lá. */
+function ReceiptUpload({ bookingId, req }: { bookingId: string; req: CourtRequest }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const sent = req.receipt
+
+  async function send(file: File | undefined) {
+    if (!file) return
+    setError('')
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+    if (!isPdf && !/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) return setError('Envie uma foto ou um PDF do comprovante.')
+    setBusy(true)
+    try {
+      let blob: Blob = file
+      let ext = isPdf ? 'pdf' : (file.name.split('.').pop() ?? 'jpg').toLowerCase().replace(/[^a-z]/g, '') || 'jpg'
+      let type = isPdf ? 'application/pdf' : file.type || (ext === 'heic' || ext === 'heif' ? `image/${ext}` : 'image/jpeg')
+      if (!isPdf) {
+        try {
+          // Foto reduzida: sobe rápido mesmo com internet fraca e continua legível.
+          blob = await compressImage(file, 2000, 0.85)
+          type = 'image/webp'
+          ext = 'webp'
+        } catch {
+          // Formato que o navegador não consegue abrir (ex.: HEIC no Android): vai o original.
+        }
+      }
+      if (blob.size > 6 * 1024 * 1024) throw new Error('too-big')
+      const uid = cAuth.currentUser?.uid
+      if (!uid) throw new Error('no-user')
+      const { ref, uploadBytes } = await import('firebase/storage')
+      const path = `receipts/${uid}/${bookingId}-${Date.now()}.${ext}`
+      await uploadBytes(ref(await customerStorage(), path), blob, { contentType: type })
+      await callCourts({ action: 'attachReceipt', bookingId, path, name: file.name.slice(0, 120) })
+    } catch (err) {
+      const msg = (err as Error).message
+      setError(msg === 'too-big' ? 'O arquivo é grande demais (até 6 MB). Tente uma foto ou um print.' : errorMessage(err, 'Não foi possível enviar agora. Confira a internet e tente de novo.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const input = (
+    <input
+      type="file"
+      accept="image/*,application/pdf"
+      className="sr-only"
+      disabled={busy}
+      onChange={(e) => {
+        send(e.target.files?.[0])
+        e.target.value = ''
+      }}
+    />
+  )
+  return (
+    <div className="flex flex-col gap-2">
+      {sent ? (
+        <div className="flex items-start gap-3 rounded-2xl bg-success/5 p-4 ring-1 ring-success/20">
+          <FileCheck2 className="mt-0.5 size-5 shrink-0 text-success" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-success">Comprovante enviado</p>
+            <p className="truncate text-sm text-muted">{sent.name}</p>
+            <label className="mt-1 inline-block cursor-pointer text-sm font-semibold underline underline-offset-4">
+              {busy ? 'Enviando…' : 'Enviar outro arquivo'}
+              {input}
+            </label>
+          </div>
+        </div>
+      ) : (
+        <label
+          className={`inline-flex min-h-13 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 font-semibold ring-1 ring-navy ${busy ? 'bg-beige-200 text-muted' : 'bg-white text-navy hover:bg-beige-200'}`}
+        >
+          <Upload className="size-4" aria-hidden />
+          {busy ? 'Enviando o comprovante…' : 'Já paguei: enviar o comprovante'}
+          {input}
+        </label>
+      )}
+      {!sent && <p className="text-center text-xs text-muted">Foto, print ou PDF do comprovante do Pix.</p>}
+      {error && <Notice tone="danger">{error}</Notice>}
     </div>
   )
 }

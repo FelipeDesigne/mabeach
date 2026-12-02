@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
-import { ref, uploadBytes } from 'firebase/storage'
+import { getBytes, ref, uploadBytes } from 'firebase/storage'
 import { createEnv, staffToken } from './setup'
 
 let env: RulesTestEnvironment
@@ -121,5 +121,22 @@ describe('quadras: gerência', () => {
     const meta = { contentType: 'image/webp' }
     await assertSucceeds(uploadBytes(ref(env.authenticatedContext('manager1', staffToken('manager')).storage(), 'courts/q1/a.webp'), file, meta))
     await assertFails(uploadBytes(ref(env.authenticatedContext('ana', iat()).storage(), 'courts/q1/b.webp'), file, meta))
+  })
+})
+
+describe('quadras: comprovante', () => {
+  const st = (uid: string, token: Record<string, unknown>) => env.authenticatedContext(uid, token).storage()
+  const pdf = { contentType: 'application/pdf' }
+  it('só a própria pessoa envia, foto ou PDF; só ADM e Gerente abrem', async () => {
+    await assertSucceeds(uploadBytes(ref(st('ana', iat()), 'receipts/ana/p1-1.pdf'), new Uint8Array([1]), pdf))
+    await assertSucceeds(uploadBytes(ref(st('ana', iat()), 'receipts/ana/p1-2.webp'), new Uint8Array([1]), { contentType: 'image/webp' }))
+    await assertFails(uploadBytes(ref(st('bia', iat()), 'receipts/ana/p1-3.pdf'), new Uint8Array([1]), pdf))
+    await assertFails(uploadBytes(ref(env.unauthenticatedContext().storage(), 'receipts/ana/p1-4.pdf'), new Uint8Array([1]), pdf))
+    await assertFails(uploadBytes(ref(st('ana', iat()), 'receipts/ana/p1-5.html'), new Uint8Array([1]), { contentType: 'text/html' }))
+    await assertFails(uploadBytes(ref(st('ana', iat()), 'receipts/ana/grande.pdf'), new Uint8Array(6 * 1024 * 1024 + 1), pdf))
+    await assertFails(getBytes(ref(st('bia', iat()), 'receipts/ana/p1-1.pdf')))
+    await assertFails(getBytes(ref(st('ana', iat()), 'receipts/ana/p1-1.pdf')))
+    await assertFails(getBytes(ref(st('waiter1', staffToken('waiter')), 'receipts/ana/p1-1.pdf')))
+    await assertSucceeds(getBytes(ref(st('manager1', staffToken('manager')), 'receipts/ana/p1-1.pdf')))
   })
 })

@@ -35,8 +35,10 @@ import { brCode, type PixSettings } from './pix'
  *   refunds/{id}         devoluções por Pix que a equipe faz no banco e marca como feitas
  */
 type Block = { courtId: string; courtName: string; date: string; hour: number; hours: number; price: number }
-/** O que falta receber: valor no Pix, crédito já descontado, código do pedido e o "copia e cola". */
-type Request = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp }
+/** Comprovante do Pix que o cliente mandou pelo app (arquivo no Storage, em `receipts/{uid}/`). */
+export type Receipt = { path: string; name: string; contentType: string; at: Timestamp }
+/** O que falta receber: valor no Pix, crédito já descontado, código do pedido, o "copia e cola" e o comprovante. */
+type Request = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null }
 type Booking = Block & {
   uid: string
   customerName: string
@@ -270,6 +272,29 @@ function dropRequest(tx: Transaction, ref: DocumentReference, b: Booking, slots:
   writeSlots(tx, b.date, Object.fromEntries(keysOf(b).filter((k) => slots[k]?.id === ref.id).map((k) => [k, null])))
   moveCredit(tx, b.uid, b.funds.credit, 'returned', ref.id)
   tx.update(ref, { status, waiting: false, pendingUntil: FieldValue.delete(), updatedAt: stamp(), ...extra })
+}
+
+// ---------- Comprovante ----------
+
+/** Prende o comprovante ao pedido (ou à troca) que está esperando a equipe. Mandar de novo troca pelo mais recente. */
+export async function attachReceipt(uid: string, bookingId: string, file: Omit<Receipt, 'at'>, now = Date.now()) {
+  const ref = bookings().doc(bookingId)
+  const out = await db.runTransaction(async (tx) => {
+    const b = (await tx.get(ref)).data() as Booking | undefined
+    if (!b || b.uid !== uid) throw new HttpsError('not-found', 'Pedido não encontrado.')
+    const field = b.change ? 'change' : b.status === 'pending' && b.request ? 'request' : null
+    if (!field) throw new HttpsError('failed-precondition', 'Esse pedido não está mais esperando o pagamento.')
+    const req = (field === 'change' ? b.change : b.request)!
+    const receipt: Receipt = { ...file, at: Timestamp.fromMillis(now) }
+    tx.update(ref, {
+      [`${field}.receipt`]: receipt,
+      receipts: FieldValue.arrayUnion({ ...receipt, code: req.code, amount: req.amount }),
+      updatedAt: stamp(),
+    })
+    return { name: b.customerName, block: field === 'change' ? b.change! : b, amount: req.amount }
+  })
+  await notifyStaff('Comprovante recebido', `${out.name}: ${describe(out.block)}, ${(out.amount / 100).toFixed(2).replace('.', ',')}. Confira e aceite.`, `court-${bookingId}`)
+  return { ok: true }
 }
 
 // ---------- Equipe: aceitar e recusar ----------

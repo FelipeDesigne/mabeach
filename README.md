@@ -20,8 +20,10 @@ Projeto separado do app da MA Madeiras (repositório e Firebase próprios: `ma-b
 - O cliente escolhe a quadra, o dia e quantas horas quiser (sempre horas cheias, uma seguida da outra) e envia o pedido.
   Os horários ficam **travados na hora** e aparece um Pix "copia e cola" com o valor e o código do pedido (montado pelo
   próprio sistema, sem banco, com a chave cadastrada em Regras).
-- A equipe confere no banco e **aceita ou recusa** em `/admin/quadras`, aba Pedidos (chega aviso no celular de ADM e Gerente
-  com os avisos ligados). Os horários só voltam a ficar livres se a equipe recusar, se o cliente desistir ou se o horário passar.
+- O cliente manda o **comprovante pelo próprio app** (foto ou PDF, até 6 MB; foto vai reduzida). Fica em `receipts/{uid}/`, que só
+  a própria pessoa envia e só ADM e Gerente abrem.
+- A equipe abre o comprovante no painel e **aceita ou recusa** ali mesmo, em `/admin/quadras`, aba Pedidos (chega aviso no celular de
+  ADM e Gerente com os avisos ligados, no pedido e no comprovante). Os horários só voltam a ficar livres se a equipe recusar, se o cliente desistir ou se o horário passar.
 - Troca de quadra, dia ou hora (mesma quantidade de horas): mesmo valor ou mais barata troca na hora (a diferença vira crédito);
   mais cara, o cliente paga a diferença e a equipe confirma. Pedido ainda não confirmado troca na hora se o valor for o mesmo.
 - Cancelar até 1 hora antes: crédito na hora ou Pix de volta (vira tarefa em "Devoluções a fazer", que a equipe marca quando fizer).

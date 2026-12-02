@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { collection, deleteDoc, doc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Star, Trash2, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, FileText, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Star, Trash2, X } from 'lucide-react'
 import { callFn, db, errorMessage, getStorageLazy } from '../../lib/firebase'
 import { col, useLiveDoc, useLiveQuery, useNow } from '../../lib/data'
 import { compressImage } from '../../lib/image'
@@ -15,7 +15,7 @@ import { CourtArt, courtMark } from '../courts/CourtArt'
 import { addDays, dateOf, normalizePhone, refundPlan, slotKey, slotStart } from '../courts/rules'
 import type { PixSettings } from '../../../functions/src/courts/pix'
 import { hourRange, hoursLabel, longDate, maskPhone, mediumDate, phoneLabel, whatsappUrl } from '../courts/format'
-import { DEFAULT_CONFIG, MAX_PHOTOS, type Booking, type Court, type CourtDay, type CourtPhoto, type CourtsConfig, type Customer, type Refund } from '../courts/types'
+import { DEFAULT_CONFIG, MAX_PHOTOS, type Booking, type Court, type CourtDay, type CourtPhoto, type CourtsConfig, type Customer, type Receipt, type Refund } from '../courts/types'
 
 const admin = <R,>(data: { action: string } & Record<string, unknown>) => callFn<typeof data, R>('courtsAdmin', data)
 const TABS = [
@@ -114,6 +114,7 @@ function Requests() {
 function RequestCard({ b }: { b: Booking }) {
   const { ask, notify } = useDialogs()
   const [refusing, setRefusing] = useState(false)
+  const [viewing, setViewing] = useState(false)
   const [busy, setBusy] = useState(false)
   const now = useNow(60000)
   const req = b.change ?? b.request
@@ -122,13 +123,17 @@ function RequestCard({ b }: { b: Booking }) {
   const minutes = Math.max(0, Math.round((now - (req.at?.toMillis() ?? now)) / 60000))
   const since = minutes < 60 ? `há ${minutes} min` : minutes < 1440 ? `há ${Math.round(minutes / 60)} h` : `há ${Math.round(minutes / 1440)} dia(s)`
 
-  async function accept() {
-    const ok = await ask({
-      title: `Confirmar o pedido de ${firstName(b.customerName)}?`,
-      message: `Confira no banco se o Pix de ${money(req!.amount)} chegou. No extrato, o código do pedido aparece como MAB${req!.code}.`,
-      confirmLabel: 'Já recebi, confirmar',
-    })
+  /** `checked`: já abriu o comprovante e conferiu, não precisa perguntar de novo. */
+  async function accept(checked = false) {
+    const ok =
+      checked ||
+      (await ask({
+        title: `Confirmar o pedido de ${firstName(b.customerName)}?`,
+        message: `Confira no banco se o Pix de ${money(req!.amount)} chegou. No extrato, o código do pedido aparece como MAB${req!.code}.`,
+        confirmLabel: 'Já recebi, confirmar',
+      }))
     if (!ok) return
+    setViewing(false)
     setBusy(true)
     try {
       await admin({ action: 'approve', bookingId: b.id })
@@ -159,7 +164,8 @@ function RequestCard({ b }: { b: Booking }) {
             <MessageCircle className="size-3.5" aria-hidden /> {phoneLabel(b.customerPhone)}
           </a>
         </div>
-        <span className="flex items-center gap-2 text-xs text-muted">
+        <span className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted">
+          {req.receipt && <Badge tone="success">Comprovante enviado</Badge>}
           {b.change ? <Badge tone="warning">Troca de quadra</Badge> : <Badge tone="navy">Novo pedido</Badge>}
           {since}
         </span>
@@ -187,16 +193,90 @@ function RequestCard({ b }: { b: Booking }) {
           <p className="font-bold tracking-wider">{req.code}</p>
         </div>
       </div>
+      {req.receipt ? (
+        <Button variant="secondary" onClick={() => setViewing(true)}>
+          <FileText className="size-4" aria-hidden /> Ver o comprovante
+        </Button>
+      ) : (
+        <p className="text-center text-sm text-muted">O cliente ainda não mandou o comprovante.</p>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="danger" onClick={() => setRefusing(true)} disabled={busy}>
           <X className="size-4" aria-hidden /> Recusar
         </Button>
-        <Button onClick={accept} busy={busy}>
+        <Button onClick={() => accept()} busy={busy}>
           <Check className="size-4" aria-hidden /> Aceitar
         </Button>
       </div>
       {refusing && <RefuseModal b={b} onClose={() => setRefusing(false)} />}
+      {viewing && req.receipt && (
+        <ReceiptModal
+          receipt={req.receipt}
+          title={`Comprovante de ${firstName(b.customerName)}`}
+          expected={`Valor do pedido: ${money(req.amount)}. Código: ${req.code}.`}
+          onClose={() => setViewing(false)}
+          actions={
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setViewing(false)
+                  setRefusing(true)
+                }}
+              >
+                <X className="size-4" aria-hidden /> Recusar
+              </Button>
+              <Button onClick={() => accept(true)} busy={busy}>
+                <Check className="size-4" aria-hidden /> Confere, aceitar
+              </Button>
+            </div>
+          }
+        />
+      )}
     </li>
+  )
+}
+
+/** Comprovante aberto no próprio painel: foto na tela, PDF numa aba nova. */
+function ReceiptModal({ receipt, title, expected, onClose, actions }: { receipt: Receipt; title: string; expected?: string; onClose: () => void; actions?: React.ReactNode }) {
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      const { getDownloadURL, ref } = await import('firebase/storage')
+      return getDownloadURL(ref(await getStorageLazy(), receipt.path))
+    })()
+      .then((u) => alive && setUrl(u))
+      .catch(() => alive && setFailed(true))
+    return () => {
+      alive = false
+    }
+  }, [receipt.path])
+  const pdf = receipt.contentType === 'application/pdf'
+  const sentAt = receipt.at?.toDate().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return (
+    <Modal open onClose={onClose} title={title} wide>
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-muted">
+          {expected} {sentAt && `Enviado em ${sentAt}.`}
+        </p>
+        {failed ? (
+          <Notice tone="danger">Não foi possível abrir o comprovante. Tente de novo.</Notice>
+        ) : !url ? (
+          <Spinner label="Abrindo o comprovante" />
+        ) : pdf ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-13 items-center justify-center gap-2 rounded-xl bg-white px-5 font-semibold ring-1 ring-line hover:bg-beige-200">
+            <FileText className="size-5" aria-hidden /> Abrir o PDF ({receipt.name})
+          </a>
+        ) : (
+          <a href={url} target="_blank" rel="noopener noreferrer" title="Abrir em tamanho real">
+            <img src={url} alt={`Comprovante: ${receipt.name}`} className="max-h-[60dvh] w-full rounded-2xl bg-white object-contain ring-1 ring-line" />
+          </a>
+        )}
+        {actions}
+      </div>
+    </Modal>
   )
 }
 
@@ -509,6 +589,7 @@ function BlockModal({ date, slots, onClose }: { date: string; slots: { courtId: 
 
 function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
   const [method, setMethod] = useState<'' | 'pix' | 'credit'>('')
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const plan = refundPlan(b.funds, 'pix')
@@ -550,6 +631,17 @@ function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
           <MessageCircle className="size-4" aria-hidden /> {phoneLabel(b.customerPhone)}
         </a>
         {b.status === 'pending' && <p className="text-sm text-muted">Aceite ou recuse este pedido na aba Pedidos.</p>}
+        {(b.receipts?.length ?? 0) > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-semibold">Comprovantes</p>
+            {b.receipts!.map((r) => (
+              <Button key={r.path} variant="secondary" onClick={() => setReceipt(r)} className="justify-start">
+                <FileText className="size-4" aria-hidden /> {r.amount ? money(r.amount) : ''} {r.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        {receipt && <ReceiptModal receipt={receipt} title="Comprovante" onClose={() => setReceipt(null)} />}
         {b.status === 'paid' && b.change && <p className="text-sm text-muted">Tem uma troca esperando na aba Pedidos.</p>}
         {b.status === 'paid' && !b.change && (
           <div className="flex flex-col gap-3 border-t border-line pt-4">
@@ -825,18 +917,17 @@ function Customers() {
             <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4">
               <div className="min-w-0">
                 <p className="truncate font-semibold">{c.name}</p>
-                <p className="text-sm text-muted">{phoneLabel(c.phone)}</p>
+                <p className="text-sm text-muted tabular-nums">{phoneLabel(c.phone)}</p>
               </div>
               <div className="flex items-center gap-2">
                 {c.credit > 0 && <Badge tone="success">Crédito {money(c.credit)}</Badge>}
                 <a
-                  href={whatsappUrl(c.phone)}
+                  href={whatsappUrl(c.phone, `Oi, ${firstName(c.name)}! Aqui é do MA Beach.`)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`WhatsApp de ${c.name}`}
-                  className="inline-flex size-11 items-center justify-center rounded-xl hover:bg-beige-200"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold ring-1 ring-line hover:bg-beige-200"
                 >
-                  <MessageCircle className="size-4" />
+                  <MessageCircle className="size-4" aria-hidden /> WhatsApp
                 </a>
                 <Button variant="secondary" onClick={() => newPassword(c)}>
                   <KeyRound className="size-4" aria-hidden /> Senha nova

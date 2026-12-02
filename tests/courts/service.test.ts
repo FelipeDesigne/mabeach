@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../functions/src/lib/firebase'
-import { approve, block, book, cancel, cancelChange, change, courtsTick, refuse, settleRefund, unblock } from '../../functions/src/courts/service'
+import { approve, attachReceipt, block, book, cancel, cancelChange, change, courtsTick, refuse, settleRefund, unblock } from '../../functions/src/courts/service'
 
 /** Terça, 1/12/2026, 10h em Brasília. O relógio é passado para as funções. */
 const NOW = Date.parse('2026-12-01T10:00:00-03:00')
@@ -272,5 +272,28 @@ describe('bloqueio', () => {
     await book('ana', req('q3'), NOW)
     expect(await block('adm', D1, [{ courtId: 'q3', hour: 19 }, { courtId: 'q3', hour: 20 }], '', NOW)).toEqual({ blocked: 1, skipped: 1 })
     expect((await slotOf('q3')).s).toBe('h')
+  })
+})
+
+describe('comprovante', () => {
+  const file = (n = 'a') => ({ path: `receipts/ana/x-${n}.webp`, name: `comprovante-${n}.jpg`, contentType: 'image/webp' })
+  it('fica preso ao pedido esperando; mandar de novo troca pelo mais novo e guarda o histórico', async () => {
+    const { bookingId } = await book('ana', req('q1', 2), NOW)
+    await attachReceipt('ana', bookingId, file('1'), NOW)
+    await attachReceipt('ana', bookingId, file('2'), NOW + MIN)
+    const b = await booking(bookingId)
+    expect(b.request.receipt).toMatchObject({ name: 'comprovante-2.jpg', contentType: 'image/webp' })
+    expect(b.receipts).toHaveLength(2)
+    expect(b.receipts[0]).toMatchObject({ code: b.request.code, amount: 8000 })
+    await approve('adm', bookingId)
+    expect((await booking(bookingId)).receipts).toHaveLength(2)
+  })
+  it('na troca mais cara vai para a troca; pedido já resolvido ou de outra pessoa recusa', async () => {
+    const a = await confirmed('ana', req('q3'))
+    await expect(attachReceipt('ana', a, file(), NOW)).rejects.toThrow(/não está mais esperando/)
+    await change('ana', a, slot('q1'), NOW)
+    await attachReceipt('ana', a, file(), NOW)
+    expect((await booking(a)).change.receipt.name).toBe('comprovante-a.jpg')
+    await expect(attachReceipt('bia', a, file(), NOW)).rejects.toThrow(/não encontrado/)
   })
 })

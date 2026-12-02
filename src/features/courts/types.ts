@@ -25,8 +25,10 @@ export const MAX_PHOTOS = 8
 export const allPhotos = (c: Court) => [...(c.photoUrl ? [c.photoUrl] : []), ...(c.photos ?? []).map((p) => p.url)]
 export type CourtDay = { date: string; slots: Slots }
 
-/** Pedido esperando a equipe: valor no Pix, crédito descontado, código do pedido e o Pix copia e cola. */
-export type CourtRequest = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp }
+/** Comprovante que o cliente mandou pelo app (foto ou PDF). */
+export type Receipt = { path: string; name: string; contentType: string; at: Timestamp; code?: string; amount?: number }
+/** Pedido esperando a equipe: valor no Pix, crédito descontado, código do pedido, Pix copia e cola e comprovante. */
+export type CourtRequest = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null }
 type Block = { courtId: string; courtName: string; date: string; hour: number; hours: number; price: number }
 
 export type Booking = Block & {
@@ -47,6 +49,8 @@ export type Booking = Block & {
   refusedReason?: string
   lastChangeRefused?: string | boolean
   refund?: { pix: number; credit: number; pixDone: boolean; notReceived?: boolean }
+  /** Todos os comprovantes já enviados para esta reserva. */
+  receipts?: Receipt[]
 }
 
 export type Refund = { id: string; uid: string; customerName: string; customerPhone: string; bookingId: string; amount: number; kind: 'cancel' | 'claimed'; status: 'pending' | 'done' | 'dismissed'; createdAt: Timestamp | null }

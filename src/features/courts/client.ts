@@ -29,5 +29,13 @@ export async function callCourts<R = { ok: true }>(data: { action: string } & Re
   return (await httpsCallable(functions, 'courts')(data)).data as R
 }
 
+/** Armazenamento de arquivos com a sessão do cliente (comprovantes), carregado só quando precisa. */
+export async function customerStorage() {
+  const { getStorage, connectStorageEmulator } = await import('firebase/storage')
+  const storage = getStorage(customerApp)
+  if (useEmulators && !(storage as unknown as { _customUrlOrRegion?: string })._customUrlOrRegion) connectStorageEmulator(storage, '127.0.0.1', 9199)
+  return storage
+}
+
 /** O celular vira o endereço interno da conta (o cliente não usa e-mail). */
 export const phoneToEmail = (phone: string) => `${phone}@cliente.ma-beach.web.app`

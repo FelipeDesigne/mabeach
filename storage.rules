@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Fotos do cardápio, arte de destaque e fotos da equipe. Todo o resto é negado.
+// Fotos do cardápio, das quadras e da equipe, arte de destaque e comprovantes das quadras. Todo o resto é negado.
 service firebase.storage {
   match /b/{bucket}/o {
     function canEditMenu() {
@@ -45,6 +45,16 @@ service firebase.storage {
         && request.resource.size < 3 * 1024 * 1024
         && request.resource.contentType.matches('image/(webp|jpeg|png)');
       allow delete: if request.auth != null && request.auth.token.get('role', '') == 'admin';
+    }
+
+    // receipts/{uid}/{arquivo}: comprovante do Pix que o cliente manda pelo app das quadras.
+    // Só a própria pessoa envia (foto ou PDF, até 6 MB, sem apagar nem trocar); só ADM e Gerente abrem.
+    match /receipts/{uid}/{file} {
+      allow create: if request.auth != null && request.auth.uid == uid
+        && file.matches('^[A-Za-z0-9._-]{1,80}$')
+        && request.resource.size < 6 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|heic|heif)|application/pdf');
+      allow read: if canEditMenu();
     }
 
     match /{allPaths=**} {

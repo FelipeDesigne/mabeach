@@ -10,7 +10,7 @@ export const mediumDate = (date: string) => `${weekdayShort(date)}, ${dayMonth(d
 export const hourRange = (hour: number, count = 1) => `das ${hour}h às ${hour + count}h`
 export const hoursLabel = (count: number) => (count === 1 ? '1 hora' : `${count} horas`)
 /** "5543999998888" -> "(43) 99999-8888" */
-export const phoneLabel = (phone: string) => phone.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3')
+export const phoneLabel = (phone: string | undefined) => (phone ?? '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3')
 export const whatsappUrl = (phone: string, text?: string) => `https://wa.me/${phone}${text ? `?text=${encodeURIComponent(text)}` : ''}`
 
 /** Máscara enquanto digita: (43) 99999-8888 */

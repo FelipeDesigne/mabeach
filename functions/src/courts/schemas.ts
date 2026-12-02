@@ -14,6 +14,8 @@ export const customerSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('change'), bookingId: docId, ...slot }).strict(),
   z.object({ action: z.literal('cancel'), bookingId: docId, refund: z.enum(['pix', 'credit', 'none']) }).strict(),
   z.object({ action: z.literal('cancelChange'), bookingId: docId, paid: z.boolean() }).strict(),
+  // Comprovante já enviado para receipts/{uid}/: o servidor confere o arquivo antes de prender ao pedido.
+  z.object({ action: z.literal('attachReceipt'), bookingId: docId, path: z.string().max(200), name: z.string().trim().max(120) }).strict(),
 ])
 
 const pixKeyType = z.enum(['phone', 'email', 'cpf', 'cnpj', 'random'])
