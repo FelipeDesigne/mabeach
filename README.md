@@ -20,6 +20,8 @@ Projeto separado do app da MA Madeiras (repositório e Firebase próprios: `ma-b
 - O cliente escolhe a quadra, o dia e quantas horas quiser (sempre horas cheias, uma seguida da outra) e envia o pedido.
   Os horários ficam **travados na hora** e aparece um Pix "copia e cola" com o valor e o código do pedido (montado pelo
   próprio sistema, sem banco, com a chave cadastrada em Regras).
+- O cliente tem um prazo (padrão 30 minutos, ajustável em Regras) para mandar o comprovante; sem ele, o pedido é cancelado
+  sozinho e os horários voltam a ficar livres. O aviso aparece antes do QR code e um contador fica na tela.
 - O cliente manda o **comprovante pelo próprio app** (foto ou PDF, até 6 MB; foto vai reduzida). Fica em `receipts/{uid}/`, que só
   a própria pessoa envia e só ADM e Gerente abrem.
 - A equipe abre o comprovante no painel e **aceita ou recusa** ali mesmo, em `/admin/quadras`, aba Pedidos (chega aviso no celular de

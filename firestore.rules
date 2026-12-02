@@ -225,7 +225,8 @@ service cloud.firestore {
       allow write: if isManager() && validCourts(request.resource.data);
 
       function validCourts(d) {
-        return d.keys().hasOnly(['open', 'firstHour', 'lastHour', 'windowDays', 'cancelLimitMin', 'contactWhatsapp', 'updatedAt', 'updatedBy'])
+        return d.keys().hasOnly(['open', 'firstHour', 'lastHour', 'windowDays', 'cancelLimitMin', 'receiptMinutes', 'contactWhatsapp', 'updatedAt', 'updatedBy'])
+          && (!('receiptMinutes' in d) || int(d.receiptMinutes, 10, 240))
           && d.open is bool
           && int(d.firstHour, 0, 23) && int(d.lastHour, d.firstHour, 23)
           && int(d.windowDays, 1, 60) && int(d.cancelLimitMin, 0, 2880)

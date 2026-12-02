@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../functions/src/lib/firebase'
-import { approve, attachReceipt, block, book, cancel, cancelChange, change, courtsTick, refuse, settleRefund, unblock } from '../../functions/src/courts/service'
+import { approve, attachReceipt, block, book, cancel, cancelChange, change, claimRefund, courtsTick, refuse, settleRefund, unblock } from '../../functions/src/courts/service'
 
 /** Terça, 1/12/2026, 10h em Brasília. O relógio é passado para as funções. */
 const NOW = Date.parse('2026-12-01T10:00:00-03:00')
@@ -52,8 +52,9 @@ describe('pedido', () => {
     expect(await slotOf('q1', 21)).toBeUndefined()
   })
 
-  it('o horário não solta sozinho: só quando a equipe recusa ou o horário acaba', async () => {
+  it('com o comprovante enviado, o horário não solta sozinho: só quando a equipe recusa ou o horário acaba', async () => {
     const { bookingId } = await book('ana', req('q2', 2), NOW)
+    await attachReceipt('ana', bookingId, { path: 'receipts/ana/x.pdf', name: 'x.pdf', contentType: 'application/pdf' }, NOW + 5 * MIN)
     await courtsTick(Date.parse('2026-12-01T20:59:00-03:00'))
     expect((await booking(bookingId)).status).toBe('pending')
     expect((await slotOf('q2', 20)).s).toBe('h')
@@ -295,5 +296,55 @@ describe('comprovante', () => {
     await attachReceipt('ana', a, file(), NOW)
     expect((await booking(a)).change.receipt.name).toBe('comprovante-a.jpg')
     await expect(attachReceipt('bia', a, file(), NOW)).rejects.toThrow(/não encontrado/)
+  })
+})
+
+describe('prazo do comprovante', () => {
+  const pdf = { path: 'receipts/ana/c.pdf', name: 'c.pdf', contentType: 'application/pdf' }
+  it('sem comprovante em 30 minutos, o pedido sai sozinho e os horários ficam livres', async () => {
+    const { bookingId } = await book('ana', req('q1', 2), NOW)
+    expect((await booking(bookingId)).request.receiptDue.toMillis()).toBe(NOW + 30 * MIN)
+    await courtsTick(NOW + 29 * MIN)
+    expect((await booking(bookingId)).status).toBe('pending')
+    await courtsTick(NOW + 30 * MIN)
+    expect(await booking(bookingId)).toMatchObject({ status: 'expired', expiredReason: 'no_receipt', waiting: false })
+    expect(await slotOf('q1', 20)).toBeUndefined()
+    await expect(attachReceipt('ana', bookingId, pdf, NOW + 31 * MIN)).rejects.toThrow(/não está mais esperando/)
+  })
+  it('o prazo segue configurável e vale também depois de trocar de quadra', async () => {
+    await db.doc('settings/courts').set({ open: true, receiptMinutes: 60 })
+    const { bookingId } = await book('ana', req('q3'), NOW)
+    await change('ana', bookingId, slot('q2'), NOW + 10 * MIN)
+    await courtsTick(NOW + 59 * MIN)
+    expect((await booking(bookingId)).status).toBe('pending')
+    await courtsTick(NOW + 60 * MIN)
+    expect((await booking(bookingId)).status).toBe('expired')
+  })
+  it('sem chave Pix cadastrada não há prazo (o pagamento é combinado à parte)', async () => {
+    await db.doc('settings/courtsPix').delete()
+    const { bookingId } = await book('ana', req('q1'), NOW)
+    expect((await booking(bookingId)).request.receiptDue).toBeNull()
+    await courtsTick(NOW + 2 * 60 * MIN)
+    expect((await booking(bookingId)).status).toBe('pending')
+  })
+  it('cancelado por falta de comprovante mas a pessoa diz que pagou: vira devolução uma vez só', async () => {
+    const { bookingId } = await book('ana', req('q1'), NOW)
+    await courtsTick(NOW + 30 * MIN)
+    await expect(claimRefund('bia', bookingId)).rejects.toThrow(/não encontrado/)
+    await claimRefund('ana', bookingId)
+    await claimRefund('ana', bookingId)
+    const list = await refunds(bookingId)
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ amount: 4000, kind: 'claimed' })
+    expect((await booking(bookingId)).refund).toMatchObject({ pix: 4000, pixDone: false })
+    const other = await book('ana', req('q2'), NOW)
+    await refuse('adm', other.bookingId, '')
+    await expect(claimRefund('ana', other.bookingId)).rejects.toThrow(/Fale com o MA Beach/)
+  })
+  it('troca mais cara sem comprovante no prazo: fica como estava e avisa o motivo', async () => {
+    const a = await confirmed('ana', req('q3', 1, D2, 9))
+    await change('ana', a, slot('q1', D2, 9), NOW)
+    await courtsTick(NOW + 30 * MIN)
+    expect(await booking(a)).toMatchObject({ courtId: 'q3', change: null, lastChangeRefused: 'O prazo para enviar o comprovante acabou' })
   })
 })

@@ -198,7 +198,11 @@ function RequestCard({ b }: { b: Booking }) {
           <FileText className="size-4" aria-hidden /> Ver o comprovante
         </Button>
       ) : (
-        <p className="text-center text-sm text-muted">O cliente ainda não mandou o comprovante.</p>
+        <p className="text-center text-sm text-muted">
+          O cliente ainda não mandou o comprovante.
+          {req.receiptDue &&
+            ` Se não mandar até ${req.receiptDue.toDate().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}, o pedido é cancelado sozinho.`}
+        </p>
       )}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="danger" onClick={() => setRefusing(true)} disabled={busy}>
@@ -961,8 +965,18 @@ function Rules({ config }: { config: CourtsConfig }) {
     if (c.lastHour < c.firstHour) return setMsg({ tone: 'danger', text: 'O último horário precisa ser depois do primeiro.' })
     setBusy(true)
     try {
-      const { open, firstHour, lastHour, windowDays, cancelLimitMin } = c
-      await setDoc(doc(db, 'settings', 'courts'), { open, firstHour, lastHour, windowDays, cancelLimitMin, contactWhatsapp: contact, updatedAt: serverTimestamp(), updatedBy: user!.uid })
+      const { open, firstHour, lastHour, windowDays, cancelLimitMin, receiptMinutes } = c
+      await setDoc(doc(db, 'settings', 'courts'), {
+        open,
+        firstHour,
+        lastHour,
+        windowDays,
+        cancelLimitMin,
+        receiptMinutes,
+        contactWhatsapp: contact,
+        updatedAt: serverTimestamp(),
+        updatedBy: user!.uid,
+      })
       setMsg({ tone: 'success', text: 'Salvo.' })
     } catch (err) {
       setMsg({ tone: 'danger', text: errorMessage(err) })
@@ -971,7 +985,7 @@ function Rules({ config }: { config: CourtsConfig }) {
     }
   }
 
-  const pick = (label: string, key: 'firstHour' | 'lastHour' | 'windowDays' | 'cancelLimitMin', options: [number, string][], hint?: string) => {
+  const pick = (label: string, key: 'firstHour' | 'lastHour' | 'windowDays' | 'cancelLimitMin' | 'receiptMinutes', options: [number, string][], hint?: string) => {
     // Um valor salvo fora da lista continua aparecendo.
     const all = options.some(([v]) => v === c[key]) ? options : [...options, [c[key], String(c[key])] as [number, string]]
     return (
@@ -1002,6 +1016,7 @@ function Rules({ config }: { config: CourtsConfig }) {
           {pick('Primeiro horário', 'firstHour', range(0, 23).map((h) => [h, hourRange(h)]))}
           {pick('Último horário', 'lastHour', range(0, 23).map((h) => [h, hourRange(h)]))}
           {pick('Antecedência para agendar', 'windowDays', [[1, 'Até amanhã'], [3, '3 dias'], [7, '1 semana'], [14, '2 semanas'], [30, '30 dias']])}
+          {pick('Prazo para enviar o comprovante', 'receiptMinutes', [[15, '15 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora'], [120, '2 horas']], 'Sem o comprovante nesse tempo, o pedido é cancelado sozinho.')}
           {pick('Cancelar ou trocar até', 'cancelLimitMin', [[0, 'A hora do jogo'], [30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [360, '6 horas antes'], [720, '12 horas antes'], [1440, '1 dia antes']])}
         </div>
         <Field label="WhatsApp do MA Beach" hint="Os clientes mandam o comprovante e pedem senha nova por aqui.">

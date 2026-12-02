@@ -102,6 +102,8 @@ describe('quadras: gerência', () => {
     await assertFails(setDoc(doc(db.waiter(), 'courts/q2'), court('waiter1')))
     await assertSucceeds(setDoc(doc(db.manager(), 'settings/courts'), settings('manager1', { contactWhatsapp: '5543999990000' })))
     await assertFails(setDoc(doc(db.manager(), 'settings/courts'), settings('manager1', { lastHour: 5 })))
+    await assertSucceeds(setDoc(doc(db.manager(), 'settings/courts'), settings('manager1', { receiptMinutes: 30 })))
+    await assertFails(setDoc(doc(db.manager(), 'settings/courts'), settings('manager1', { receiptMinutes: 5 })))
     await assertFails(setDoc(doc(db.manager(), 'settings/courts'), settings('manager1', { contactWhatsapp: 'javascript:x' })))
     await assertFails(setDoc(doc(db.waiter(), 'settings/courts'), settings('waiter1')))
   })

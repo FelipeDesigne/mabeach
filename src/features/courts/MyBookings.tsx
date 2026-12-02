@@ -107,6 +107,15 @@ function BookingCard({ b, tab, now, onCancel }: { b: Booking; tab: Tab; now: num
         </div>
       </div>
 
+      {b.status === 'pending' && b.request && (
+        <p className={`text-sm ${b.request.receipt ? 'text-success' : 'font-semibold text-warning'}`}>
+          {b.request.receipt
+            ? 'Comprovante enviado. Aguardando o MA Beach confirmar.'
+            : b.request.receiptDue
+              ? `Envie o comprovante até ${b.request.receiptDue.toDate().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })} ou o pedido é cancelado.`
+              : 'Aguardando o MA Beach combinar o pagamento.'}
+        </p>
+      )}
       {b.status === 'pending' && (
         <div className="grid grid-cols-2 gap-2">
           <Button onClick={() => navigate(`/quadras/pedido/${b.id}`)}>Ver o Pix</Button>
@@ -135,7 +144,16 @@ function BookingCard({ b, tab, now, onCancel }: { b: Booking; tab: Tab; now: num
       )}
       {coming && !editable && <p className="text-sm text-muted">O prazo para cancelar ou trocar já passou.</p>}
       {b.status === 'refused' && <p className="text-sm text-muted">{b.refusedReason ? `${b.refusedReason}.` : 'O MA Beach não confirmou este pedido.'}</p>}
-      {b.status === 'expired' && <p className="text-sm text-muted">O horário passou sem a confirmação do pagamento.</p>}
+      {b.status === 'expired' && (
+        <p className="text-sm text-muted">
+          {b.expiredReason === 'no_receipt' ? 'Cancelado: o comprovante não foi enviado no prazo.' : 'O horário passou sem a confirmação do pagamento.'}{' '}
+          {b.expiredReason === 'no_receipt' && !b.refund && (
+            <Link to={`/quadras/pedido/${b.id}`} className="font-semibold underline underline-offset-4">
+              Já tinha pago?
+            </Link>
+          )}
+        </p>
+      )}
       {b.refund && (b.refund.pix > 0 || b.refund.credit > 0 || b.cancelledBy === 'staff') && (
         <p className="text-sm text-muted">
           {b.cancelledBy === 'staff' && 'Cancelado pelo MA Beach. '}

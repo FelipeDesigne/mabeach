@@ -38,7 +38,7 @@ type Block = { courtId: string; courtName: string; date: string; hour: number; h
 /** Comprovante do Pix que o cliente mandou pelo app (arquivo no Storage, em `receipts/{uid}/`). */
 export type Receipt = { path: string; name: string; contentType: string; at: Timestamp }
 /** O que falta receber: valor no Pix, crédito já descontado, código do pedido, o "copia e cola" e o comprovante. */
-type Request = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null }
+type Request = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null; receiptDue?: Timestamp | null }
 type Booking = Block & {
   uid: string
   customerName: string
@@ -63,6 +63,10 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('')
 const keysOf = (b: { courtId: string; hour: number; hours: number }) => hoursOf(b.hour, b.hours).map((h) => slotKey(b.courtId, h))
 const endOf = (b: { date: string; hour: number; hours: number }) => slotStart(b.date, b.hour) + b.hours * HOUR_MS
+/** Até quando o comprovante precisa chegar (só quando há Pix para pagar). */
+const receiptDueAt = (s: CourtsSettings, pix: string | null, now: number) => (pix ? now + s.receiptMinutes * 60000 : null)
+/** Quando o pedido sai sozinho: no fim do prazo do comprovante (se ainda não chegou) ou quando o horário passar. */
+const untilOf = (due: number | null, last: number) => Timestamp.fromMillis(due === null ? last : Math.min(due, last))
 /** "Quadra 1, 03/12, 19h às 21h" para avisos e para a descrição do Pix. */
 export const describe = (b: Block) => `${b.courtName}, ${b.date.slice(8)}/${b.date.slice(5, 7)}, ${b.hour}h às ${b.hour + b.hours}h`
 
@@ -170,12 +174,16 @@ export async function book(uid: string, input: Target & { hours: number }, now =
     }
     moveCredit(tx, uid, -fromCredit, 'used', ref.id)
     const confirmed = fromPix === 0
+    const pixCode = confirmed ? null : pixFor(pix, fromPix, code)
+    const due = receiptDueAt(settings, pixCode, now)
     tx.create(ref, {
       ...base,
       status: confirmed ? 'paid' : 'pending',
-      request: confirmed ? null : { amount: fromPix, creditUsed: fromCredit, code, pix: pixFor(pix, fromPix, code), at: Timestamp.fromMillis(now) },
+      request: confirmed
+        ? null
+        : { amount: fromPix, creditUsed: fromCredit, code, pix: pixCode, at: Timestamp.fromMillis(now), receiptDue: due === null ? null : Timestamp.fromMillis(due) },
       waiting: !confirmed,
-      ...(confirmed ? { paidAt: stamp() } : { pendingUntil: Timestamp.fromMillis(endOf(block)) }),
+      ...(confirmed ? { paidAt: stamp() } : { pendingUntil: untilOf(due, endOf(block)) }),
     })
     const s = confirmed ? 'b' : 'h'
     writeSlots(tx, block.date, Object.fromEntries(keysOf(block).map((k) => [k, { s, id: ref.id, u: null }])))
@@ -226,7 +234,8 @@ export async function change(uid: string, bookingId: string, input: Target, now 
     if (b.status === 'pending') {
       if (diff !== 0) throw new HttpsError('failed-precondition', 'Seu pedido ainda não foi confirmado. Para trocar para uma quadra de outro valor, cancele o pedido e faça outro.')
       moveSlots(tx, b, to, bookingId, 'h', fromSlots)
-      tx.update(ref, { ...blockFields(to), pendingUntil: Timestamp.fromMillis(endOf(to)), history: FieldValue.arrayUnion(historyOf(b)), updatedAt: stamp() })
+      const due = b.request?.receipt ? null : (b.request?.receiptDue?.toMillis() ?? null)
+      tx.update(ref, { ...blockFields(to), pendingUntil: untilOf(due, endOf(to)), history: FieldValue.arrayUnion(historyOf(b)), updatedAt: stamp() })
       return { notify: false, to }
     }
     if (diff <= 0) {
@@ -243,11 +252,13 @@ export async function change(uid: string, bookingId: string, input: Target, now 
       return { notify: false, to }
     }
     // Mais cara: guarda o novo horário e mantém o antigo até a equipe confirmar a diferença.
+    const changePix = pixFor(pix, fromPix, code)
+    const changeDue = receiptDueAt(settings, changePix, now)
     writeSlots(tx, to.date, Object.fromEntries(keysOf(to).filter((k) => !(to.date === b.date && keysOf(b).includes(k))).map((k) => [k, { s: 'h', id: bookingId, u: null }])))
     tx.update(ref, {
-      change: { ...to, amount: fromPix, creditUsed: fromCredit, code, pix: pixFor(pix, fromPix, code), at: Timestamp.fromMillis(now) },
+      change: { ...to, amount: fromPix, creditUsed: fromCredit, code, pix: changePix, at: Timestamp.fromMillis(now), receiptDue: changeDue === null ? null : Timestamp.fromMillis(changeDue) },
       waiting: true,
-      pendingUntil: Timestamp.fromMillis(slotStart(to.date, to.hour)),
+      pendingUntil: untilOf(changeDue, slotStart(to.date, to.hour)),
       updatedAt: stamp(),
     })
     return { notify: true, to, name: customer.name, fromPix }
@@ -288,6 +299,8 @@ export async function attachReceipt(uid: string, bookingId: string, file: Omit<R
     const receipt: Receipt = { ...file, at: Timestamp.fromMillis(now) }
     tx.update(ref, {
       [`${field}.receipt`]: receipt,
+      // Com o comprovante, o pedido espera a equipe (até o horário começar, na troca, ou acabar, no pedido).
+      pendingUntil: Timestamp.fromMillis(field === 'change' ? slotStart(b.change!.date, b.change!.hour) : endOf(b)),
       receipts: FieldValue.arrayUnion({ ...receipt, code: req.code, amount: req.amount }),
       updatedAt: stamp(),
     })
@@ -412,6 +425,22 @@ export async function cancelChange(uid: string, bookingId: string, paid: boolean
   return { ok: true }
 }
 
+/** Pedido cancelado por falta de comprovante, mas a pessoa diz que tinha pago: vira devolução para a equipe conferir. */
+export async function claimRefund(uid: string, bookingId: string) {
+  const ref = bookings().doc(bookingId)
+  const out = await db.runTransaction(async (tx) => {
+    const b = (await tx.get(ref)).data() as (Booking & { expiredReason?: string; refund?: unknown }) | undefined
+    if (!b || b.uid !== uid) throw new HttpsError('not-found', 'Pedido não encontrado.')
+    if (b.status !== 'expired' || b.expiredReason !== 'no_receipt' || !b.request) throw new HttpsError('failed-precondition', 'Fale com o MA Beach sobre este pedido.')
+    if (b.refund) return null
+    queueRefund(tx, b, bookingId, b.request.amount, 'claimed')
+    tx.update(ref, { refund: { pix: b.request.amount, credit: b.funds.credit, pixDone: false }, updatedAt: stamp() })
+    return { name: b.customerName, amount: b.request.amount }
+  })
+  if (out) await notifyStaff('Devolução por Pix', `${out.name} diz que pagou um pedido cancelado por falta de comprovante. Confira no banco.`, `court-refund-${bookingId}`)
+  return { ok: true }
+}
+
 /** Equipe marca a devolução como feita no banco (ou, se a pessoa disse que pagou e o Pix não chegou, como não recebida). */
 export async function settleRefund(by: string, refundId: string, outcome: 'done' | 'dismissed') {
   const ref = db.collection('refunds').doc(refundId)
@@ -438,8 +467,13 @@ export async function courtsTick(now = Date.now()) {
       .runTransaction(async (tx) => {
         const b = (await tx.get(d.ref)).data() as Booking
         if (!b.pendingUntil || b.pendingUntil.toMillis() > now) return
-        if (b.status === 'pending') dropRequest(tx, d.ref, b, await readDay(tx, b.date), 'expired')
-        else if (b.change) dropChange(tx, d.ref, b, await readDay(tx, b.change.date))
+        const late = (r: Request | null | undefined) => !!r && !r.receipt && !!r.receiptDue && r.receiptDue.toMillis() <= now
+        if (b.status === 'pending') dropRequest(tx, d.ref, b, await readDay(tx, b.date), 'expired', late(b.request) ? { expiredReason: 'no_receipt' } : {})
+        else if (b.change) {
+          const noReceipt = late(b.change)
+          dropChange(tx, d.ref, b, await readDay(tx, b.change.date))
+          if (noReceipt) tx.update(d.ref, { lastChangeRefused: 'O prazo para enviar o comprovante acabou' })
+        }
         else tx.update(d.ref, { waiting: false, pendingUntil: FieldValue.delete() })
       })
       .catch((err) => logger.error('court_expire_failed', { id: d.id, err: String(err) }))

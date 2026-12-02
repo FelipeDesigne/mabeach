@@ -28,7 +28,7 @@ export type CourtDay = { date: string; slots: Slots }
 /** Comprovante que o cliente mandou pelo app (foto ou PDF). */
 export type Receipt = { path: string; name: string; contentType: string; at: Timestamp; code?: string; amount?: number }
 /** Pedido esperando a equipe: valor no Pix, crédito descontado, código do pedido, Pix copia e cola e comprovante. */
-export type CourtRequest = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null }
+export type CourtRequest = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp; receipt?: Receipt | null; receiptDue?: Timestamp | null }
 type Block = { courtId: string; courtName: string; date: string; hour: number; hours: number; price: number }
 
 export type Booking = Block & {
@@ -47,6 +47,8 @@ export type Booking = Block & {
   paidAt?: Timestamp
   cancelledBy?: 'customer' | 'staff'
   refusedReason?: string
+  /** no_receipt = cancelado porque o comprovante não chegou no prazo. */
+  expiredReason?: string
   lastChangeRefused?: string | boolean
   refund?: { pix: number; credit: number; pixDone: boolean; notReceived?: boolean }
   /** Todos os comprovantes já enviados para esta reserva. */

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { doc } from 'firebase/firestore'
-import { CircleCheck, Clock, Copy, FileCheck2, MessageCircle, Upload } from 'lucide-react'
+import { AlertTriangle, CircleCheck, Clock, Copy, FileCheck2, MessageCircle, Upload } from 'lucide-react'
 import { errorMessage } from '../../lib/firebase'
-import { money } from '../../lib/format'
+import { countdown, money } from '../../lib/format'
+import { useNow } from '../../lib/data'
 import { qrDataUrl } from '../../lib/qr'
 import { Button, Modal, Notice, Spinner } from '../../components/ui'
 import { callCourts, cAuth, cDb, customerStorage } from './client'
@@ -36,7 +37,7 @@ function RequestView({ b }: { b: Booking }) {
     return (
       <Waiting
         bookingId={b.id}
-        title="Pague o Pix para confirmar"
+        title="Pague o Pix e envie o comprovante"
         slot={b}
         req={b.request}
         whatsText={`Oi! Fiz o pedido ${b.request.code} de quadra: ${b.courtName}, ${mediumDate(b.date)}, ${hourRange(b.hour, b.hours)}. Segue o comprovante do Pix de ${money(b.request.amount)}.`}
@@ -85,6 +86,7 @@ function RequestView({ b }: { b: Booking }) {
       </Message>
     )
   }
+  if (b.status === 'expired' && b.expiredReason === 'no_receipt') return <ExpiredNoReceipt b={b} />
   if (b.status === 'expired') return <Message title="O pedido não foi confirmado a tempo" text="O horário já passou sem a confirmação do pagamento." to="/quadras" label="Escolher outro horário" />
   return <Message title="Pedido cancelado" text="Os horários voltaram a ficar livres." to="/quadras" label="Escolher outro horário" />
 }
@@ -104,6 +106,30 @@ type WaitingProps = {
 /** Esperando o MA Beach: Pix com QR e copia e cola, código do pedido e botão para mandar o comprovante. */
 function Waiting({ bookingId, title, slot, req, before, whatsText, cancelLabel, onCancel, children }: WaitingProps) {
   const { config } = useCustomer()
+  const now = useNow(1000)
+  // Prazo do comprovante: sem ele, o pedido é cancelado sozinho.
+  const due = req.receiptDue?.toMillis() ?? null
+  const needsReceipt = due !== null && !req.receipt
+  const left = due === null ? 0 : due - now
+  const dueTime = due === null ? '' : new Date(due).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+  const minutes = due === null ? 0 : Math.round((due - req.at.toMillis()) / 60000)
+  // O aviso aparece antes do QR code, uma vez por pedido (neste aparelho).
+  const seenKey = `mab-aviso-${req.code}`
+  const [seen, setSeen] = useState(() => {
+    try {
+      return sessionStorage.getItem(seenKey) === '1'
+    } catch {
+      return false
+    }
+  })
+  const acknowledge = () => {
+    setSeen(true)
+    try {
+      sessionStorage.setItem(seenKey, '1')
+    } catch {
+      // sem armazenamento: o aviso volta a aparecer se recarregar a página
+    }
+  }
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
@@ -129,9 +155,23 @@ function Waiting({ bookingId, title, slot, req, before, whatsText, cancelLabel, 
       <div>
         <h1 className="text-2xl font-bold">{title}</h1>
         <p className="mt-1 flex items-center gap-2 text-muted">
-          <Clock className="size-4 shrink-0" aria-hidden /> Horários guardados para você
+          <Clock className="size-4 shrink-0" aria-hidden /> Horários guardados para você{needsReceipt && ` até ${dueTime}`}
         </p>
       </div>
+      {needsReceipt && seen && (
+        <div className={`flex items-center gap-3 rounded-2xl p-4 ring-1 ${left > 0 ? 'bg-sun/30 ring-sun' : 'bg-danger/5 text-danger ring-danger/20'}`} role="status">
+          <AlertTriangle className="size-5 shrink-0" aria-hidden />
+          <p className="text-sm">
+            {left > 0 ? (
+              <>
+                Envie o comprovante em <span className="font-bold tabular-nums">{countdown(left)}</span>, até {dueTime}. Sem ele, o pedido é cancelado.
+              </>
+            ) : (
+              'O prazo para enviar o comprovante acabou. O pedido vai ser cancelado.'
+            )}
+          </p>
+        </div>
+      )}
       <div className="rounded-2xl bg-white p-4 ring-1 ring-line">
         <SlotText s={slot} />
         {before && <p className="mt-2 text-sm text-muted">{before}</p>}
@@ -153,7 +193,27 @@ function Waiting({ bookingId, title, slot, req, before, whatsText, cancelLabel, 
         </dl>
       </div>
 
-      {req.pix ? (
+      {needsReceipt && !seen ? (
+        <div className="flex flex-col gap-4 rounded-2xl bg-white p-5 ring-2 ring-sun">
+          <div className="flex items-center gap-3">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-sun">
+              <AlertTriangle className="size-5" aria-hidden />
+            </span>
+            <h2 className="text-lg font-bold">Antes de pagar</h2>
+          </div>
+          <p>
+            Você tem <span className="font-bold">{minutes} minutos</span> para pagar o Pix e <span className="font-bold">enviar o comprovante aqui no app</span>, no botão que aparece
+            embaixo do QR code.
+          </p>
+          <p>
+            Se o comprovante não chegar até <span className="font-bold">{dueTime}</span>, o pedido é <span className="font-bold">cancelado</span> e os horários voltam a ficar livres para
+            outras pessoas.
+          </p>
+          <Button onClick={acknowledge} className="min-h-13 text-base">
+            Entendi, mostrar o Pix
+          </Button>
+        </div>
+      ) : req.pix ? (
         <div className="flex flex-col items-center gap-3 rounded-2xl bg-white p-5 ring-1 ring-line">
           {qr ? <img src={qr} alt="QR code do Pix" className="size-56" width={560} height={560} /> : <Spinner label="Gerando o Pix" />}
           <p className="text-center text-sm text-muted">Abra o app do seu banco e leia o QR code, ou copie o código. O valor já vem preenchido.</p>
@@ -166,9 +226,10 @@ function Waiting({ bookingId, title, slot, req, before, whatsText, cancelLabel, 
         <Notice>O MA Beach vai combinar o pagamento com você pelo WhatsApp.</Notice>
       )}
 
-      <ReceiptUpload bookingId={bookingId} req={req} />
+      {(!needsReceipt || seen) && <ReceiptUpload bookingId={bookingId} req={req} />}
       <p className="text-center text-sm text-muted">Assim que o MA Beach conferir o pagamento, a reserva aparece confirmada aqui e em Meus horários.</p>
-      {config.contactWhatsapp && (
+      {/* Com prazo, só o comprovante enviado pelo app segura o pedido: o WhatsApp fica só para quando não há Pix. */}
+      {config.contactWhatsapp && due === null && (
         <a href={whatsappUrl(config.contactWhatsapp, whatsText)} target="_blank" rel="noopener noreferrer" className="text-center text-sm font-semibold underline underline-offset-4">
           Prefere mandar pelo WhatsApp?
         </a>
@@ -261,6 +322,37 @@ function ReceiptUpload({ bookingId, req }: { bookingId: string; req: CourtReques
       {!sent && <p className="text-center text-xs text-muted">Foto, print ou PDF do comprovante do Pix.</p>}
       {error && <Notice tone="danger">{error}</Notice>}
     </div>
+  )
+}
+
+/** Cancelado porque o comprovante não chegou no prazo. Se a pessoa pagou, pede a devolução aqui mesmo. */
+function ExpiredNoReceipt({ b }: { b: Booking }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function claim() {
+    setBusy(true)
+    setError('')
+    try {
+      await callCourts({ action: 'claimRefund', bookingId: b.id })
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Message title="O pedido foi cancelado" text="O comprovante não foi enviado no prazo e os horários voltaram a ficar livres." to="/quadras" label="Fazer um novo pedido">
+      {b.refund ? (
+        <Notice>Pedido de devolução enviado. O MA Beach confere o pagamento e devolve {money(b.refund.pix)} por Pix.</Notice>
+      ) : (
+        b.request && (
+          <Button variant="secondary" onClick={claim} busy={busy}>
+            Já paguei: quero o dinheiro de volta
+          </Button>
+        )
+      )}
+      {error && <Notice tone="danger">{error}</Notice>}
+    </Message>
   )
 }
 

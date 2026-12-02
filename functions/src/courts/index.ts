@@ -8,7 +8,7 @@ import { callableOptions } from '../lib/options'
 import { courtsAdminSchema, customerSchema } from './schemas'
 import { normalizePhone, weakPassword } from './rules'
 import { normalizePixKey } from './pix'
-import { approve, attachReceipt, block, book, cancel, cancelChange, change, refuse, settleRefund, unblock } from './service'
+import { approve, attachReceipt, block, book, cancel, cancelChange, change, claimRefund, refuse, settleRefund, unblock } from './service'
 
 /** O celular vira um endereço interno, que nunca recebe mensagens (o cliente não precisa de e-mail). */
 const CUSTOMER_DOMAIN = 'cliente.ma-beach.web.app'
@@ -95,6 +95,9 @@ export const courts = onCall(callableOptions, async (req) => {
     case 'cancelChange':
       await rateLimit(uid, 'court_cancel', 20, HOUR)
       return cancelChange(uid, input.bookingId, input.paid)
+    case 'claimRefund':
+      await rateLimit(uid, 'court_cancel', 20, HOUR)
+      return claimRefund(uid, input.bookingId)
     case 'attachReceipt': {
       await rateLimit(uid, 'court_receipt', 20, HOUR)
       const contentType = await checkReceipt(uid, input.path)

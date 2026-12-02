@@ -12,9 +12,11 @@ export type CourtsSettings = {
   windowDays: number
   /** Cancelar ou trocar só até tantos minutos antes. */
   cancelLimitMin: number
+  /** Minutos para mandar o comprovante depois de pedir; sem ele, o pedido é cancelado sozinho. */
+  receiptMinutes: number
 }
 
-export const DEFAULT_COURTS: CourtsSettings = { open: false, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60 }
+export const DEFAULT_COURTS: CourtsSettings = { open: false, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, receiptMinutes: 30 }
 
 /** Quantos pedidos cada pessoa pode ter esperando a confirmação ao mesmo tempo (cada pedido pode ter várias horas). */
 export const MAX_OPEN_REQUESTS = 3

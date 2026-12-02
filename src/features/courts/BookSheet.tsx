@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Minus, Plus } from 'lucide-react'
+import { Clock, Minus, Plus } from 'lucide-react'
 import { errorMessage } from '../../lib/firebase'
 import { money } from '../../lib/format'
 import { Button, Modal, Notice } from '../../components/ui'
@@ -170,12 +170,21 @@ export function BookSheet({ pick, changing, slots, credit, now, onClose }: Sheet
               ? 'O novo horário fica guardado para você. Pague a diferença no Pix e o MA Beach confirma a troca. Até lá, sua reserva continua onde está.'
               : 'A troca é feita na hora.'
             : fromPix > 0
-              ? 'Os horários ficam guardados para você. Pague o Pix e o MA Beach confirma a reserva.'
+              ? 'Os horários ficam guardados para você e o MA Beach confirma depois de ver o comprovante.'
               : 'Seu crédito paga tudo: a reserva já sai confirmada.'}{' '}
           {canStillChange(config, start, now) &&
             `${changing ? 'Dá' : 'Depois de confirmada, dá'} para cancelar ou trocar até ${new Date(start - config.cancelLimitMin * 60000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })} desse dia. Quem não aparece perde o horário.`}
         </p>
 
+        {fromPix > 0 && !pendingChange && (
+          <div className="flex gap-3 rounded-2xl bg-sun/30 p-4 text-sm ring-1 ring-sun">
+            <Clock className="mt-0.5 size-5 shrink-0" aria-hidden />
+            <p>
+              <span className="font-bold">Atenção:</span> depois de pedir, você tem <span className="font-bold">{config.receiptMinutes} minutos</span> para pagar o Pix e{' '}
+              <span className="font-bold">enviar o comprovante aqui no app</span>. Sem o comprovante, o pedido é cancelado e os horários voltam a ficar livres.
+            </p>
+          </div>
+        )}
         {error && <Notice tone="danger">{error}</Notice>}
         {!error && problem && <Notice tone="danger">{problem}</Notice>}
         <Button onClick={confirm} busy={busy} disabled={!!problem} className="min-h-13 text-base">
