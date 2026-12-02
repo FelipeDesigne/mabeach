@@ -2,20 +2,20 @@ import { Fragment } from 'react'
 import { useNavigate } from 'react-router'
 import { ArrowLeftRight } from 'lucide-react'
 import { money } from '../../lib/format'
-import { Button, Notice, Spinner } from '../../components/ui'
+import { Button, Spinner } from '../../components/ui'
 import { useCustomer } from './CustomerProvider'
 import { BookSheet } from './BookSheet'
 import { CourtArt, courtMark } from './CourtArt'
 import { DayStrip } from './DayStrip'
-import { PERIODS, useAgenda } from './useAgenda'
+import { ownAt, PERIODS, useAgenda } from './useAgenda'
 import { isFree, slotKey } from './rules'
-import { hourRange, longDate, mediumDate } from './format'
+import { hourRange, hoursLabel, longDate, mediumDate } from './format'
 
 /** Todas as quadras juntas: quadras nas colunas e horas nas linhas. Com `?trocar=`, escolhe o novo horário de uma reserva. */
 export function CourtsTable() {
-  const { profile, config, courts, failed } = useCustomer()
+  const { profile, courts, failed } = useCustomer()
   const navigate = useNavigate()
-  const { now, date, set, slots, loading, myActive, others, dayFull, hours, changing, pick, days, today } = useAgenda()
+  const { now, date, set, slots, loading, myActive, hours, changing, pick, days, today } = useAgenda()
 
   if (failed) return <p className="py-16 text-center text-muted">Não foi possível carregar os horários. Confira a internet e tente de novo.</p>
   if (!courts.length) return <p className="py-16 text-center text-muted">As quadras ainda estão sendo cadastradas.</p>
@@ -30,7 +30,8 @@ export function CourtsTable() {
             <div>
               <h1 className="font-bold">Escolha o novo horário</h1>
               <p className="text-sm">
-                Agora está em {changing.courtName}, {mediumDate(changing.date)}, {hourRange(changing.hour)}.
+                Agora está em {changing.courtName}, {mediumDate(changing.date)}, {hourRange(changing.hour, changing.hours)}.
+                {changing.hours > 1 && ` São ${hoursLabel(changing.hours)}: toque no horário de início.`}
               </p>
             </div>
           </div>
@@ -46,13 +47,6 @@ export function CourtsTable() {
       )}
 
       <DayStrip days={days} today={today} date={date} onPick={(d) => set({ dia: d, hora: null, quadra: null })} />
-
-      {dayFull && (
-        <Notice>
-          {config.maxPerDay === 1 ? 'Você já tem um horário nesse dia' : `Você já tem ${others.length} horários nesse dia`}:{' '}
-          {others.map((b) => `${b.courtName} ${hourRange(b.hour)}`).join(', ')}.{config.maxPerDay === 1 && ' Cada pessoa pode reservar 1 hora por dia.'}
-        </Notice>
-      )}
 
       {loading ? (
         <Spinner label="Carregando os horários" />
@@ -84,7 +78,7 @@ export function CourtsTable() {
                   <th key={c.id} scope="col" className="sticky top-0 z-10 bg-beige py-1 align-top font-normal shadow-[0_0_0_6px_var(--color-beige)]">
                     <span className="block text-xs font-bold">{c.name}</span>
                     <span className="block text-sm font-bold tabular-nums">{money(c.price)}</span>
-                    <span className="block text-xs leading-tight text-muted">{c.description}</span>
+                    <span className="block text-[11px] leading-tight tracking-tight text-muted sm:text-xs sm:tracking-normal">{c.description}</span>
                   </th>
                 ))}
               </tr>
@@ -106,31 +100,32 @@ export function CourtsTable() {
                           {h}h
                         </th>
                         {courts.map((c) => {
-                          const own = myActive.find((b) => b.courtId === c.id && b.hour === h)
-                          if (own) {
+                          const own = ownAt(myActive, c.id, h)
+                          // Na troca, os horários da própria reserva também podem ser o novo início.
+                          const movable = !!changing && own?.id === changing.id
+                          if (own && !movable) {
                             return (
                               <td key={c.id}>
                                 <button
                                   type="button"
-                                  onClick={() => navigate(own.status === 'pending' && own.paymentId ? `/quadras/pagar/${own.paymentId}` : '/quadras/meus')}
+                                  onClick={() => navigate(own.status === 'pending' ? `/quadras/pedido/${own.id}` : '/quadras/meus')}
                                   className={`${cell} bg-navy text-sm font-bold text-beige`}
                                 >
-                                  {own.status === 'pending' ? 'Pagar' : 'Seu'}
+                                  {own.status === 'pending' ? 'Aguardando' : 'Seu'}
                                 </button>
                               </td>
                             )
                           }
                           return (
                             <td key={c.id}>
-                              {isFree(slots[slotKey(c.id, h)], now) ? (
+                              {movable || isFree(slots[slotKey(c.id, h)]) ? (
                                 <button
                                   type="button"
-                                  disabled={dayFull}
                                   onClick={() => set({ dia: date, quadra: c.id, hora: String(h) }, false)}
                                   aria-label={`${c.name}, ${hourRange(h)}, livre, ${money(c.price)}`}
                                   className={`${cell} bg-white text-sm font-semibold ring-1 ring-line transition-colors ring-inset enabled:hover:bg-navy enabled:hover:text-beige disabled:cursor-not-allowed disabled:text-muted`}
                                 >
-                                  Livre
+                                  {movable ? 'Atual' : 'Livre'}
                                 </button>
                               ) : (
                                 <span className={`${cell} bg-beige-200 text-xs text-muted`}>Ocupado</span>
@@ -153,8 +148,7 @@ export function CourtsTable() {
           key={`${pick.court.id}-${pick.date}-${pick.hour}`}
           pick={pick}
           changing={changing}
-          taken={!isFree(slots[slotKey(pick.court.id, pick.hour)], now)}
-          blocked={dayFull}
+          slots={slots}
           credit={profile?.credit ?? 0}
           now={now}
           onClose={() => set({ hora: null, quadra: null })}

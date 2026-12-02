@@ -14,6 +14,9 @@ export const PERIODS = [
   { label: 'Noite', from: 18, to: 23 },
 ]
 
+/** Reserva ou pedido da pessoa que ocupa esta quadra nesta hora. */
+export const ownAt = (list: Booking[], courtId: string, hour: number) => list.find((b) => b.courtId === courtId && hour >= b.hour && hour < b.hour + b.hours)
+
 /** Dia escolhido, ocupação e horários. Dia, quadra e hora ficam no endereço: depois de entrar na conta, a pessoa volta para eles. */
 export function useAgenda(courtId?: string) {
   const { user, config, courts, loading: authLoading } = useCustomer()
@@ -30,7 +33,8 @@ export function useAgenda(courtId?: string) {
   const day = useDoc<CourtDay>(doc(cDb, 'courtDays', date), date)
   const mine = useLiveQuery<Booking>(user ? query(collection(cDb, 'bookings'), where('uid', '==', user.uid), where('date', '==', date)) : null, [user?.uid, date])
   const moving = useDoc<Booking>(user && movingId ? doc(cDb, 'bookings', movingId) : null, `${user?.uid}-${movingId}`)
-  const changing = movingId && moving.data?.status === 'paid' ? moving.data : null
+  // Troca: reserva confirmada ou pedido ainda esperando, sem outra troca em andamento.
+  const changing = movingId && moving.data && (moving.data.status === 'paid' || moving.data.status === 'pending') && !moving.data.change ? moving.data : null
 
   const set = (next: Record<string, string | null>, replace = true) => {
     const p = new URLSearchParams(params)
@@ -45,8 +49,6 @@ export function useAgenda(courtId?: string) {
   const waiting = authLoading || day.loading || (!!movingId && !!user && moving.loading)
   const pick: Pick | null = askedCourt && askedHour >= 0 && !waiting ? { court: askedCourt, date, hour: askedHour } : null
 
-  const myActive = user ? mine.data.filter((b) => b.date === date && (b.status === 'paid' || b.status === 'pending')) : []
-  const others = myActive.filter((b) => b.id !== changing?.id)
   return {
     now,
     today,
@@ -55,11 +57,10 @@ export function useAgenda(courtId?: string) {
     set,
     changing,
     pick,
-    myActive,
-    others,
+    /** Pedidos e reservas da pessoa neste dia. */
+    myActive: user ? mine.data.filter((b) => b.date === date && (b.status === 'paid' || b.status === 'pending')) : [],
     slots: day.data?.slots ?? {},
     loading: day.loading,
-    dayFull: others.length >= config.maxPerDay,
     hours: Array.from({ length: config.lastHour - config.firstHour + 1 }, (_, i) => config.firstHour + i).filter((h) => slotStart(date, h) > now),
   }
 }

@@ -14,7 +14,7 @@ export function CourtsLogin() {
   const [params] = useSearchParams()
   const back = params.get('voltar') ?? ''
   // Veio de "Meus horários" ou "Conta": já deve ter conta.
-  const [mode, setMode] = useState<'new' | 'login'>(/^\/quadras\/(meus|conta|pagar)/.test(back) ? 'login' : 'new')
+  const [mode, setMode] = useState<'new' | 'login'>(/^\/quadras\/(meus|conta|pedido)/.test(back) ? 'login' : 'new')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')

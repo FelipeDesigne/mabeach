@@ -6,12 +6,20 @@ import { audit, clientKey, parse, rateLimit, requireRole, requireUser } from '..
 import { callableOptions } from '../lib/options'
 import { courtsAdminSchema, customerSchema } from './schemas'
 import { normalizePhone, weakPassword } from './rules'
-import { isTestPhone } from './provider'
-import { abandon, block, book, cancel, change, checkPayment, processRefund, simulate, unblock } from './service'
+import { normalizePixKey } from './pix'
+import { approve, block, book, cancel, cancelChange, change, refuse, settleRefund, unblock } from './service'
 
 /** O celular vira um endereço interno, que nunca recebe mensagens (o cliente não precisa de e-mail). */
 const CUSTOMER_DOMAIN = 'cliente.ma-beach.web.app'
 const HOUR = 60 * 60 * 1000
+
+/** Celulares (com 55 e DDD, separados por vírgula) que testam o agendamento quando ele está fechado. */
+const isTestPhone = (phone: string) =>
+  (process.env.COURTS_TEST_PHONES ?? '')
+    .split(',')
+    .map((s) => s.replace(/\D/g, ''))
+    .filter(Boolean)
+    .includes(phone)
 
 async function requireCustomer(req: CallableRequest<unknown>) {
   const { uid, token } = requireUser(req)
@@ -67,30 +75,33 @@ export const courts = onCall(callableOptions, async (req) => {
     case 'cancel':
       await rateLimit(uid, 'court_cancel', 20, HOUR)
       return cancel(input.bookingId, input.refund, { uid, staff: false })
-    case 'abandon':
+    case 'cancelChange':
       await rateLimit(uid, 'court_cancel', 20, HOUR)
-      await abandon(uid, input.paymentId)
-      return { ok: true }
-    case 'check': {
-      await rateLimit(uid, 'court_check', 240, HOUR)
-      const p = await db.collection('payments').doc(input.paymentId).get()
-      if (!p.exists || p.get('uid') !== uid) throw new HttpsError('not-found', 'Pagamento não encontrado.')
-      await checkPayment(input.paymentId)
-      return { ok: true }
-    }
-    case 'simulate':
-      await rateLimit(uid, 'court_simulate', 30, HOUR)
-      await simulate(uid, input.paymentId)
-      return { ok: true }
+      return cancelChange(uid, input.bookingId, input.paid)
   }
 })
 
-/** Painel das quadras: bloquear horários, cancelar reserva, senha nova para cliente e devoluções com problema. */
+/** Painel das quadras: aceitar e recusar pedidos, devoluções, bloqueios, cancelar reserva, senha de cliente e chave Pix. */
 export const courtsAdmin = onCall(callableOptions, async (req) => {
   const { uid: by } = await requireRole(req, ['admin', 'manager'])
   const input = parse(courtsAdminSchema, req.data)
-  await rateLimit(by, 'courts_admin', 200, HOUR)
+  await rateLimit(by, 'courts_admin', 300, HOUR)
   switch (input.action) {
+    case 'approve': {
+      const out = await approve(by, input.bookingId)
+      await audit('court_approved', { by, bookingId: input.bookingId, kind: out.kind })
+      return out
+    }
+    case 'refuse': {
+      const out = await refuse(by, input.bookingId, input.reason)
+      await audit('court_refused', { by, bookingId: input.bookingId, kind: out.kind })
+      return out
+    }
+    case 'refundDone':
+    case 'refundNotReceived':
+      await settleRefund(by, input.refundId, input.action === 'refundDone' ? 'done' : 'dismissed')
+      await audit('court_refund_settled', { by, refundId: input.refundId, outcome: input.action })
+      return { ok: true }
     case 'block': {
       const out = await block(by, input.date, input.slots, input.note)
       await audit('court_blocked', { by, date: input.date, blocked: out.blocked })
@@ -118,12 +129,13 @@ export const courtsAdmin = onCall(callableOptions, async (req) => {
       await audit('court_customer_password', { by, uid: input.uid })
       return { password }
     }
-    case 'retryRefund': {
-      const ref = db.collection('refunds').doc(input.refundId)
-      if (!(await ref.get()).exists) throw new HttpsError('not-found', 'Devolução não encontrada.')
-      await processRefund(input.refundId)
-      await audit('court_refund_retry', { by, refundId: input.refundId })
-      return { status: String((await ref.get()).get('status')) }
+    case 'savePix': {
+      const key = normalizePixKey(input.keyType, input.key)
+      if (!key) throw new HttpsError('invalid-argument', 'Confira a chave Pix: ela não bate com o tipo escolhido.')
+      await db.doc('settings/courtsPix').set({ keyType: input.keyType, key, name: input.name, city: input.city, updatedAt: FieldValue.serverTimestamp(), updatedBy: by })
+      // Só o tipo: a chave em si não vai para o registro.
+      await audit('court_pix_saved', { by, keyType: input.keyType })
+      return { ok: true }
     }
   }
 })

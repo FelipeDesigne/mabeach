@@ -12,26 +12,25 @@ export type CourtsSettings = {
   windowDays: number
   /** Cancelar ou trocar só até tantos minutos antes. */
   cancelLimitMin: number
-  /** Quanto tempo o horário fica guardado esperando o Pix. */
-  holdMin: number
-  /** Quantos horários cada pessoa pode ter por dia. */
-  maxPerDay: number
 }
 
-export const DEFAULT_COURTS: CourtsSettings = { open: false, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, holdMin: 15, maxPerDay: 1 }
+export const DEFAULT_COURTS: CourtsSettings = { open: false, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60 }
 
-/** Situação de um horário em `courtDays/{data}`: h = guardado esperando o Pix, b = reservado, x = bloqueado pela equipe. */
+/** Quantos pedidos cada pessoa pode ter esperando a confirmação ao mesmo tempo (cada pedido pode ter várias horas). */
+export const MAX_OPEN_REQUESTS = 3
+
+/** Situação de um horário em `courtDays/{data}`: h = pedido esperando a confirmação, b = reservado, x = bloqueado pela equipe. */
 export type Slot = { s: 'h' | 'b' | 'x'; id: string | null; u: number | null }
 export type Slots = Record<string, Slot | undefined>
 
 /** Brasília é sempre UTC-3 (sem horário de verão). */
 const OFFSET = '-03:00'
 const HOUR_MS = 3600000
-/** Folga para o servidor conferir o Pix antes de soltar um horário guardado. */
-const HOLD_GRACE_MS = 3 * 60000
 
 export const slotKey = (courtId: string, hour: number) => `${courtId}_${String(hour).padStart(2, '0')}`
 export const slotStart = (date: string, hour: number) => Date.parse(`${date}T${String(hour).padStart(2, '0')}:00:00${OFFSET}`)
+/** As horas de um bloco: das 9h, 3 horas -> [9, 10, 11]. */
+export const hoursOf = (hour: number, count: number) => Array.from({ length: count }, (_, i) => hour + i)
 /** Data de Brasília (AAAA-MM-DD) de um instante. */
 export const dateOf = (ms: number) => new Date(ms - 3 * HOUR_MS).toISOString().slice(0, 10)
 export const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 24 * HOUR_MS).toISOString().slice(0, 10)
@@ -41,12 +40,13 @@ export function isRealDate(date: string) {
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === date
 }
 
-/** O horário está livre? Um horário guardado só é solto depois da folga. */
-export const isFree = (slot: Slot | undefined, now: number) => !slot || (slot.s === 'h' && (slot.u ?? 0) + HOLD_GRACE_MS <= now)
+/** O horário está livre? Pedido esperando a confirmação continua ocupando o horário. */
+export const isFree = (slot: Slot | undefined) => !slot
 
-/** Motivo de não poder agendar este dia e hora (null = pode). */
-export function slotProblem(s: CourtsSettings, date: string, hour: number, now: number): string | null {
-  if (!isRealDate(date) || hour < s.firstHour || hour > s.lastHour) return 'Esse horário não existe.'
+/** Motivo de não poder agendar este bloco (null = pode). Sempre horas cheias, de 1 em 1 hora. */
+export function slotProblem(s: CourtsSettings, date: string, hour: number, count: number, now: number): string | null {
+  if (!isRealDate(date) || !Number.isInteger(hour) || !Number.isInteger(count) || count < 1) return 'Esse horário não existe.'
+  if (hour < s.firstHour || hour + count - 1 > s.lastHour) return `Os horários vão das ${s.firstHour}h às ${s.lastHour + 1}h.`
   if (slotStart(date, hour) <= now) return 'Esse horário já passou.'
   if (date > addDays(dateOf(now), s.windowDays)) return `Só dá para agendar com até ${s.windowDays} dias de antecedência.`
   return null
@@ -61,27 +61,20 @@ export function splitPrice(price: number, credit: number) {
   return { fromCredit, fromPix: price - fromCredit }
 }
 
-/** De onde veio o dinheiro de uma reserva: crédito usado e cada Pix pago. A soma é sempre o valor da reserva. */
-export type Funds = { credit: number; pix: { paymentId: string; amount: number }[] }
-export const totalFunds = (f: Funds) => f.credit + f.pix.reduce((a, p) => a + p.amount, 0)
+/** De onde veio o dinheiro de uma reserva confirmada: crédito usado e Pix recebido. A soma é sempre o valor da reserva. */
+export type Funds = { credit: number; pix: number }
+export const totalFunds = (f: Funds) => f.credit + f.pix
 
-/** Troca para uma quadra mais barata: a diferença vira crédito, tirando primeiro do crédito usado e depois do último Pix. */
+/** Troca para uma quadra mais barata: a diferença vira crédito, tirando primeiro do crédito usado e depois do Pix. */
 export function takeFromFunds(f: Funds, amount: number): Funds {
-  let left = amount
-  const fromCredit = Math.min(f.credit, left)
-  left -= fromCredit
-  const pix = [...f.pix].reverse().map((p) => {
-    const take = Math.min(p.amount, left)
-    left -= take
-    return { ...p, amount: p.amount - take }
-  })
-  if (left > 0) throw new Error('funds_underflow')
-  return { credit: f.credit - fromCredit, pix: pix.reverse().filter((p) => p.amount > 0) }
+  if (amount > totalFunds(f)) throw new Error('funds_underflow')
+  const fromCredit = Math.min(f.credit, amount)
+  return { credit: f.credit - fromCredit, pix: f.pix - (amount - fromCredit) }
 }
 
 /** Cancelamento: o que volta por Pix (nunca mais do que entrou por Pix) e o que volta como crédito. */
 export function refundPlan(f: Funds, method: 'pix' | 'credit') {
-  return method === 'pix' ? { pix: f.pix.filter((p) => p.amount > 0), credit: f.credit } : { pix: [], credit: totalFunds(f) }
+  return method === 'pix' ? { pix: f.pix, credit: f.credit } : { pix: 0, credit: totalFunds(f) }
 }
 
 /** Celular brasileiro -> "5543999998888". Aceita com ou sem +55, espaços e traços. Null se não for celular. */

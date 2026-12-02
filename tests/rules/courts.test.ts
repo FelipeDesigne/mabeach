@@ -14,7 +14,7 @@ const db = {
   manager: () => env.authenticatedContext('manager1', staffToken('manager')).firestore(),
 }
 const court = (by: string, extra = {}) => ({ name: 'Quadra 1', description: 'Vista panorâmica', price: 4000, order: 10, active: true, photoPath: null, photoUrl: null, updatedAt: serverTimestamp(), updatedBy: by, ...extra })
-const settings = (by: string, extra = {}) => ({ open: true, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, holdMin: 15, maxPerDay: 1, contactWhatsapp: '', updatedAt: serverTimestamp(), updatedBy: by, ...extra })
+const settings = (by: string, extra = {}) => ({ open: true, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, contactWhatsapp: '', updatedAt: serverTimestamp(), updatedBy: by, ...extra })
 
 beforeAll(async () => {
   env = await createEnv()
@@ -32,9 +32,8 @@ beforeEach(async () => {
     await setDoc(doc(f, 'courtDays/2026-12-01'), { date: '2026-12-01', slots: {} })
     await setDoc(doc(f, 'courtBlocks/b1'), { note: 'Evento' })
     await setDoc(doc(f, 'bookings/ba'), { uid: 'ana', status: 'paid', startAt: new Date() })
-    await setDoc(doc(f, 'payments/pa'), { uid: 'ana', status: 'pending' })
+    await setDoc(doc(f, 'settings/courtsPix'), { keyType: 'phone', key: '+5543999998888', name: 'Carmen', city: 'Curitiba' })
     await setDoc(doc(f, 'refunds/ra'), { uid: 'ana', status: 'pending' })
-    await setDoc(doc(f, 'simCharges/sa'), { status: 'pending' })
     await setDoc(doc(f, 'customers/ana'), { uid: 'ana', name: 'Ana', phone: '5543999990000', credit: 1000 })
     await setDoc(doc(f, 'customers/ana/credits/c1'), { uid: 'ana', delta: 1000 })
   })
@@ -46,14 +45,14 @@ describe('quadras: público', () => {
     await assertSucceeds(getDoc(doc(db.anon(), 'settings/courts')))
     await assertSucceeds(getDoc(doc(db.anon(), 'courtDays/2026-12-01')))
     await assertFails(getDoc(doc(db.anon(), 'courts/off')))
-    for (const p of ['courtBlocks/b1', 'bookings/ba', 'payments/pa', 'refunds/ra', 'simCharges/sa', 'customers/ana', 'customers/ana/credits/c1']) await assertFails(getDoc(doc(db.anon(), p)))
+    for (const p of ['courtBlocks/b1', 'bookings/ba', 'refunds/ra', 'settings/courtsPix', 'customers/ana', 'customers/ana/credits/c1']) await assertFails(getDoc(doc(db.anon(), p)))
     await assertFails(getDocs(collection(db.anon(), 'courtDays')))
   })
 })
 
 describe('quadras: cliente', () => {
   it('lê só o que é seu', async () => {
-    for (const p of ['bookings/ba', 'payments/pa', 'customers/ana', 'customers/ana/credits/c1']) {
+    for (const p of ['bookings/ba', 'customers/ana', 'customers/ana/credits/c1']) {
       await assertSucceeds(getDoc(doc(db.ana(), p)))
       await assertFails(getDoc(doc(db.bia(), p)))
       await assertFails(getDoc(doc(db.waiter(), p)))
@@ -73,8 +72,9 @@ describe('quadras: cliente', () => {
     await assertFails(updateDoc(doc(db.ana(), 'bookings/ba'), { status: 'paid' }))
     await assertFails(deleteDoc(doc(db.ana(), 'bookings/ba')))
     await assertFails(setDoc(doc(db.ana(), 'bookings/nova'), { uid: 'ana', status: 'paid' }))
-    await assertFails(updateDoc(doc(db.ana(), 'payments/pa'), { status: 'paid' }))
-    await assertFails(setDoc(doc(db.ana(), 'simCharges/sa'), { status: 'paid' }))
+    await assertFails(getDoc(doc(db.ana(), 'settings/courtsPix')))
+    await assertFails(setDoc(doc(db.ana(), 'settings/courtsPix'), { key: 'golpe@x.com' }))
+    await assertFails(setDoc(doc(db.ana(), 'refunds/novo'), { uid: 'ana', amount: 100000 }))
     await assertFails(setDoc(doc(db.ana(), 'courtDays/2026-12-01'), { slots: {} }))
     await assertFails(setDoc(doc(db.ana(), 'courts/q1'), court('ana', { price: 100 })))
     await assertFails(setDoc(doc(db.ana(), 'settings/courts'), settings('ana')))
@@ -109,6 +109,10 @@ describe('quadras: gerência', () => {
     await assertSucceeds(getDocs(collection(db.manager(), 'bookings')))
     await assertSucceeds(getDocs(collection(db.manager(), 'customers')))
     await assertSucceeds(getDocs(collection(db.manager(), 'refunds')))
+    await assertSucceeds(getDoc(doc(db.manager(), 'settings/courtsPix')))
+    // A chave Pix só muda pelo servidor, que confere o formato.
+    await assertFails(setDoc(doc(db.manager(), 'settings/courtsPix'), { keyType: 'email', key: 'x@y.com', name: 'A', city: 'B' }))
+    await assertFails(getDoc(doc(db.waiter(), 'settings/courtsPix')))
     await assertFails(updateDoc(doc(db.manager(), 'bookings/ba'), { status: 'cancelled' }))
     await assertFails(updateDoc(doc(db.manager(), 'customers/ana'), { credit: 0 }))
   })

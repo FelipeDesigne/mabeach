@@ -10,7 +10,7 @@ import { allPhotos } from './types'
 /** Vitrine: cada quadra com a foto de capa, o preço e quantos horários ainda estão livres no dia. */
 export function CourtsHome() {
   const { courts, failed } = useCustomer()
-  const { now, today, date, slots, loading, hours } = useAgenda()
+  const { today, date, slots, loading, hours } = useAgenda()
   if (failed) return <p className="py-16 text-center text-muted">Não foi possível carregar as quadras. Confira a internet e tente de novo.</p>
   if (!courts.length) return <p className="py-16 text-center text-muted">As quadras ainda estão sendo cadastradas.</p>
 
@@ -18,11 +18,11 @@ export function CourtsHome() {
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-bold sm:text-3xl">Escolha a sua quadra</h1>
-        <p className="mt-1 text-muted">Veja as fotos, escolha o horário e pague no Pix. Pronto, está reservada.</p>
+        <p className="mt-1 text-muted">Veja as fotos, escolha o dia e quantas horas quiser. Pague no Pix e o MA Beach confirma.</p>
       </div>
       <ul className="grid gap-5 sm:grid-cols-2">
         {courts.map((c) => {
-          const free = hours.filter((h) => isFree(slots[slotKey(c.id, h)], now)).length
+          const free = hours.filter((h) => isFree(slots[slotKey(c.id, h)])).length
           const count = allPhotos(c).length
           const when = date === today ? 'hoje' : 'amanhã'
           return (

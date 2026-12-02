@@ -31,7 +31,7 @@ const CourtsHome = lazy(() => import('./features/courts/CourtsHome').then((m) =>
 const CourtPage = lazy(() => import('./features/courts/CourtPage').then((m) => ({ default: m.CourtPage })))
 const CourtsTable = lazy(() => import('./features/courts/CourtsTable').then((m) => ({ default: m.CourtsTable })))
 const CourtsLogin = lazy(() => import('./features/courts/CourtsLogin').then((m) => ({ default: m.CourtsLogin })))
-const PayPage = lazy(() => import('./features/courts/PayPage').then((m) => ({ default: m.PayPage })))
+const RequestPage = lazy(() => import('./features/courts/RequestPage').then((m) => ({ default: m.RequestPage })))
 const MyBookings = lazy(() => import('./features/courts/MyBookings').then((m) => ({ default: m.MyBookings })))
 const CourtsAccount = lazy(() => import('./features/courts/CourtsAccount').then((m) => ({ default: m.CourtsAccount })))
 const CourtsAdmin = lazy(() => import('./features/admin/CourtsAdmin').then((m) => ({ default: m.CourtsAdmin })))
@@ -65,7 +65,7 @@ export const router = createBrowserRouter([
           { path: 'q/:courtId', element: <L><CourtPage /></L> },
           { path: 'horarios', element: <L><CourtsTable /></L> },
           { path: 'entrar', element: <L><CourtsLogin /></L> },
-          { path: 'pagar/:paymentId', element: <L><PayPage /></L> },
+          { path: 'pedido/:bookingId', element: <L><RequestPage /></L> },
           { path: 'meus', element: <L><MyBookings /></L> },
           { path: 'conta', element: <L><CourtsAccount /></L> },
         ],

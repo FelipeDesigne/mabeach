@@ -6,23 +6,28 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const hour = z.number().int().min(0).max(23)
 const slot = { courtId: docId, date, hour }
 const slotList = z.array(z.object({ courtId: docId, hour }).strict()).min(1).max(200)
-const refund = z.enum(['pix', 'credit'])
 
-/** Tudo o que o cliente pode pedir: só identificadores e horários, nunca preço. */
+/** Tudo o que o cliente pode pedir: só identificadores e horários, nunca preço. Sempre horas cheias. */
 export const customerSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('signUp'), name: z.string().trim().min(2).max(60), phone: z.string().max(25), password: z.string().min(6).max(100) }).strict(),
-  z.object({ action: z.literal('book'), ...slot }).strict(),
+  z.object({ action: z.literal('book'), ...slot, hours: z.number().int().min(1).max(24) }).strict(),
   z.object({ action: z.literal('change'), bookingId: docId, ...slot }).strict(),
-  z.object({ action: z.literal('cancel'), bookingId: docId, refund }).strict(),
-  z.object({ action: z.literal('abandon'), paymentId: docId }).strict(),
-  z.object({ action: z.literal('check'), paymentId: docId }).strict(),
-  z.object({ action: z.literal('simulate'), paymentId: docId }).strict(),
+  z.object({ action: z.literal('cancel'), bookingId: docId, refund: z.enum(['pix', 'credit', 'none']) }).strict(),
+  z.object({ action: z.literal('cancelChange'), bookingId: docId, paid: z.boolean() }).strict(),
 ])
 
+const pixKeyType = z.enum(['phone', 'email', 'cpf', 'cnpj', 'random'])
+
 export const courtsAdminSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('approve'), bookingId: docId }).strict(),
+  z.object({ action: z.literal('refuse'), bookingId: docId, reason: z.string().trim().max(120) }).strict(),
+  z.object({ action: z.literal('refundDone'), refundId: docId }).strict(),
+  z.object({ action: z.literal('refundNotReceived'), refundId: docId }).strict(),
   z.object({ action: z.literal('block'), date, slots: slotList, note: z.string().trim().max(80) }).strict(),
   z.object({ action: z.literal('unblock'), date, slots: slotList }).strict(),
-  z.object({ action: z.literal('cancel'), bookingId: docId, refund }).strict(),
+  z.object({ action: z.literal('cancel'), bookingId: docId, refund: z.enum(['pix', 'credit']) }).strict(),
   z.object({ action: z.literal('resetPassword'), uid }).strict(),
-  z.object({ action: z.literal('retryRefund'), refundId: docId }).strict(),
+  // Chave Pix de quem recebe: o servidor confere o formato antes de gravar.
+  z.object({ action: z.literal('savePix'), keyType: pixKeyType, key: z.string().trim().max(80), name: z.string().trim().min(2).max(60), city: z.string().trim().min(2).max(40) }).strict(),
 ])
+

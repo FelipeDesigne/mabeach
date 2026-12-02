@@ -2,22 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import { money } from '../../lib/format'
-import { Modal, Notice, Spinner } from '../../components/ui'
+import { Modal, Spinner } from '../../components/ui'
 import { useCustomer } from './CustomerProvider'
 import { BookSheet } from './BookSheet'
 import { CourtCover } from './CourtArt'
 import { DayStrip } from './DayStrip'
-import { PERIODS, useAgenda } from './useAgenda'
+import { ownAt, PERIODS, useAgenda } from './useAgenda'
 import { isFree, slotKey } from './rules'
-import { hourRange } from './format'
 import { allPhotos, type Court } from './types'
 
 /** Dentro da quadra: fotos para passar e os horários do dia escolhido. */
 export function CourtPage() {
   const { courtId = '' } = useParams()
-  const { courts, config, profile, failed } = useCustomer()
+  const { courts, profile, failed } = useCustomer()
   const navigate = useNavigate()
-  const { now, today, days, date, set, slots, loading, hours, myActive, others, dayFull, pick } = useAgenda(courtId)
+  const { now, today, days, date, set, slots, loading, hours, myActive, pick } = useAgenda(courtId)
   const court = courts.find((c) => c.id === courtId)
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -60,12 +59,7 @@ export function CourtPage() {
             Escolha o horário
           </h2>
           <DayStrip days={days} today={today} date={date} onPick={(d) => set({ dia: d, hora: null })} />
-          {dayFull && (
-            <Notice>
-              {config.maxPerDay === 1 ? 'Você já tem um horário nesse dia' : `Você já tem ${others.length} horários nesse dia`}:{' '}
-              {others.map((b) => `${b.courtName} ${hourRange(b.hour)}`).join(', ')}.{config.maxPerDay === 1 && ' Cada pessoa pode reservar 1 hora por dia.'}
-            </Notice>
-          )}
+          <p className="-mt-2 text-sm text-muted">Toque no horário de início. Na próxima tela você escolhe quantas horas quer.</p>
           {loading ? (
             <Spinner label="Carregando os horários" />
           ) : !hours.length ? (
@@ -80,21 +74,21 @@ export function CourtPage() {
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
                     {list.map((h) => {
                       const label = `${h}h às ${h + 1}h`
-                      const own = myActive.find((b) => b.courtId === court.id && b.hour === h)
+                      const own = ownAt(myActive, court.id, h)
                       if (own) {
                         return (
                           <button
                             key={h}
                             type="button"
-                            onClick={() => navigate(own.status === 'pending' && own.paymentId ? `/quadras/pagar/${own.paymentId}` : '/quadras/meus')}
+                            onClick={() => navigate(own.status === 'pending' ? `/quadras/pedido/${own.id}` : '/quadras/meus')}
                             className={`${slotBase} bg-navy font-semibold text-beige`}
                           >
                             {label}
-                            <span className="text-xs font-normal">{own.status === 'pending' ? 'Pagar' : 'Seu'}</span>
+                            <span className="text-xs font-normal">{own.status === 'pending' ? 'Aguardando' : 'Seu'}</span>
                           </button>
                         )
                       }
-                      if (!isFree(slots[slotKey(court.id, h)], now)) {
+                      if (!isFree(slots[slotKey(court.id, h)])) {
                         return (
                           <span key={h} className={`${slotBase} bg-beige-200 text-muted`}>
                             {label}
@@ -106,7 +100,6 @@ export function CourtPage() {
                         <button
                           key={h}
                           type="button"
-                          disabled={dayFull}
                           onClick={() => set({ dia: date, hora: String(h) }, false)}
                           className={`${slotBase} bg-white font-semibold ring-1 ring-line transition-colors ring-inset enabled:hover:bg-navy enabled:hover:text-beige disabled:cursor-not-allowed disabled:text-muted`}
                         >
@@ -128,8 +121,7 @@ export function CourtPage() {
           key={`${pick.date}-${pick.hour}`}
           pick={pick}
           changing={null}
-          taken={!isFree(slots[slotKey(pick.court.id, pick.hour)], now)}
-          blocked={dayFull}
+          slots={slots}
           credit={profile?.credit ?? 0}
           now={now}
           onClose={() => set({ hora: null, quadra: null })}

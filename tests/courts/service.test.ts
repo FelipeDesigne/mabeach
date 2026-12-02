@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../functions/src/lib/firebase'
-import { abandon, block, book, cancel, change, checkPayment, courtsTick, processRefund, simulate, unblock } from '../../functions/src/courts/service'
+import { approve, block, book, cancel, cancelChange, change, courtsTick, refuse, settleRefund, unblock } from '../../functions/src/courts/service'
 
 /** Terça, 1/12/2026, 10h em Brasília. O relógio é passado para as funções. */
 const NOW = Date.parse('2026-12-01T10:00:00-03:00')
@@ -8,41 +8,28 @@ const MIN = 60000
 const D1 = '2026-12-01'
 const D2 = '2026-12-02'
 const slot = (courtId: string, date = D1, hour = 19) => ({ courtId, date, hour })
+const req = (courtId: string, hours = 1, date = D1, hour = 19) => ({ courtId, date, hour, hours })
 
 const get = async (path: string) => (await db.doc(path).get()).data() as Record<string, any>
 const booking = (id: string) => get(`bookings/${id}`)
 const credit = async (uid: string) => (await get(`customers/${uid}`)).credit as number
-const slotOf = async (courtId: string, date = D1, hour = 19) => (await get(`courtDays/${date}`))?.slots?.[`${courtId}_${hour}`]
-const charge = (paymentId: string) => get(`simCharges/sim${paymentId}`)
-const refundedOf = async (paymentId: string) => Object.values(((await charge(paymentId)).refunds ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0)
-const payRemote = (paymentId: string, paidAmount?: number) => db.doc(`simCharges/sim${paymentId}`).update({ status: 'paid', ...(paidAmount ? { paidAmount } : {}) })
+const slotOf = async (courtId: string, hour = 19, date = D1) => (await get(`courtDays/${date}`))?.slots?.[`${courtId}_${String(hour).padStart(2, '0')}`]
+const refunds = async (bookingId: string) => (await db.collection('refunds').where('bookingId', '==', bookingId).get()).docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, any>)
 
 async function person(uid: string, creditCents = 0) {
   await db.doc(`customers/${uid}`).set({ uid, name: `Pessoa ${uid}`, phone: '5543999990000', credit: creditCents })
 }
-async function booked(uid: string, s = slot('q3'), now = NOW) {
-  const r = await book(uid, s, now)
-  await simulate(uid, r.paymentId!, now)
-  return r as { bookingId: string; paymentId: string }
-}
-/** Todo centavo tem lugar: o que a pessoa pagou = valor das reservas ativas + crédito + devolvido. */
-async function balance(uid: string) {
-  const pays = await db.collection('payments').where('uid', '==', uid).get()
-  let paid = 0
-  let back = 0
-  for (const p of pays.docs) {
-    const c = await charge(p.id)
-    if (c?.status === 'paid') paid += c.paidAmount ?? c.amount
-    back += c ? await refundedOf(p.id) : 0
-  }
-  const bs = await db.collection('bookings').where('uid', '==', uid).get()
-  const active = bs.docs.filter((d) => d.get('status') === 'paid').reduce((a, d) => a + d.get('price'), 0)
-  return { paid, place: active + (await credit(uid)) + back }
+/** Pedido já aceito pela equipe. */
+async function confirmed(uid: string, r = req('q3'), now = NOW) {
+  const out = await book(uid, r, now)
+  if (out.status === 'pending') await approve('adm', out.bookingId)
+  return out.bookingId
 }
 
 beforeEach(async () => {
   await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-ma-beach/databases/(default)/documents`, { method: 'DELETE' })
   await db.doc('settings/courts').set({ open: true })
+  await db.doc('settings/courtsPix').set({ keyType: 'phone', key: '+5543999998888', name: 'Carmen', city: 'Curitiba' })
   await db.doc('courts/q1').set({ name: 'Quadra 1', price: 4000, active: true, order: 1 })
   await db.doc('courts/q2').set({ name: 'Quadra 2', price: 3000, active: true, order: 2 })
   await db.doc('courts/q3').set({ name: 'Quadra 3', price: 3000, active: true, order: 3 })
@@ -51,285 +38,239 @@ beforeEach(async () => {
   await person('bia')
 })
 
-describe('reservar', () => {
-  it('guarda o horário, gera o Pix com o preço do servidor e confirma só quando paga', async () => {
-    const r = await book('ana', slot('q1'), NOW)
-    expect((await slotOf('q1')).s).toBe('h')
-    expect(await get(`payments/${r.paymentId}`)).toMatchObject({ amount: 4000, status: 'pending', provider: 'simulated' })
-    expect((await booking(r.bookingId)).status).toBe('pending')
-    await checkPayment(r.paymentId!, NOW + MIN)
-    expect((await booking(r.bookingId)).status).toBe('pending')
-    await simulate('ana', r.paymentId!, NOW + MIN)
-    expect((await booking(r.bookingId)).status).toBe('paid')
-    expect(await slotOf('q1')).toMatchObject({ s: 'b', id: r.bookingId, u: null })
+describe('pedido', () => {
+  it('trava os horários na hora e gera o Pix com o valor e o código do pedido', async () => {
+    const { bookingId, status } = await book('ana', req('q1', 3, D1, 18), NOW)
+    expect(status).toBe('pending')
+    const b = await booking(bookingId)
+    expect(b).toMatchObject({ status: 'pending', hour: 18, hours: 3, price: 12000, waiting: true })
+    expect(b.request.amount).toBe(12000)
+    expect(b.request.code).toMatch(/^[A-Z2-9]{6}$/)
+    expect(b.request.pix).toContain('5406120.00')
+    expect(b.request.pix).toContain(`MAB${b.request.code}`)
+    for (const h of [18, 19, 20]) expect(await slotOf('q1', h)).toMatchObject({ s: 'h', id: bookingId })
+    expect(await slotOf('q1', 21)).toBeUndefined()
   })
 
-  it('duas pessoas no mesmo horário ao mesmo tempo: só uma consegue', async () => {
-    const rs = await Promise.allSettled([book('ana', slot('q2'), NOW), book('bia', slot('q2'), NOW)])
+  it('o horário não solta sozinho: só quando a equipe recusa ou o horário acaba', async () => {
+    const { bookingId } = await book('ana', req('q2', 2), NOW)
+    await courtsTick(Date.parse('2026-12-01T20:59:00-03:00'))
+    expect((await booking(bookingId)).status).toBe('pending')
+    expect((await slotOf('q2', 20)).s).toBe('h')
+    await courtsTick(Date.parse('2026-12-01T21:00:00-03:00'))
+    expect((await booking(bookingId)).status).toBe('expired')
+    expect(await slotOf('q2', 19)).toBeUndefined()
+  })
+
+  it('duas pessoas no mesmo horário ao mesmo tempo: só uma consegue, mesmo com blocos que se cruzam', async () => {
+    const rs = await Promise.allSettled([book('ana', req('q2', 2, D1, 18), NOW), book('bia', req('q2', 2, D1, 19), NOW)])
     expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
-    const bs = await db.collection('bookings').where('status', '==', 'pending').get()
-    expect(bs.size).toBe(1)
+    await expect(book('bia', req('q2', 1, D1, 19), NOW)).rejects.toThrow(/ocupado|reservado/)
   })
 
-  it('uma hora por dia por pessoa, mesmo clicando duas vezes ao mesmo tempo', async () => {
-    const rs = await Promise.allSettled([book('ana', slot('q2'), NOW), book('ana', slot('q3'), NOW)])
-    expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
-    const ok = rs.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<{ paymentId: string | null }>
-    await simulate('ana', ok.value.paymentId!, NOW)
-    await expect(book('ana', slot('q1', D1, 21), NOW)).rejects.toThrow(/1 hora por dia/)
-    await expect(book('ana', slot('q1', D2, 21), NOW)).resolves.toBeTruthy()
+  it('várias horas e vários dias pela mesma pessoa, até 3 pedidos esperando', async () => {
+    await book('ana', req('q1', 4, D1, 12), NOW)
+    await book('ana', req('q2', 2, D1, 12), NOW)
+    await book('ana', req('q3', 1, D2, 7), NOW)
+    await expect(book('ana', req('q3', 1, D2, 9), NOW)).rejects.toThrow(/3 pedidos/)
   })
 
-  it('um pagamento em aberto por vez, mesmo em dias diferentes', async () => {
-    await book('ana', slot('q2'), NOW)
-    await expect(book('ana', slot('q2', D2), NOW)).rejects.toThrow(/pagamento em aberto/)
-  })
-
-  it('recusa quadra fechada, hora que passou, fora do horário, além de 7 dias e horário bloqueado', async () => {
-    await expect(book('ana', slot('off'), NOW)).rejects.toThrow(/não está disponível/)
-    await expect(book('ana', slot('nada'), NOW)).rejects.toThrow(/não está disponível/)
-    await expect(book('ana', slot('q1', D1, 10), NOW)).rejects.toThrow(/já passou/)
-    await expect(book('ana', slot('q1', D1, 6), NOW)).rejects.toThrow(/não existe/)
-    await expect(book('ana', slot('q1', '2026-12-09'), NOW)).rejects.toThrow(/7 dias/)
-    await block('adm', D1, [{ courtId: 'q1', hour: 19 }], 'Manutenção', NOW)
-    await expect(book('ana', slot('q1'), NOW)).rejects.toThrow(/outra pessoa/)
-    await unblock(D1, [{ courtId: 'q1', hour: 19 }])
-    await expect(book('ana', slot('q1'), NOW)).resolves.toBeTruthy()
+  it('recusa quadra fechada, hora que passou, depois das 23h, além de 7 dias e horário bloqueado', async () => {
+    await expect(book('ana', req('off'), NOW)).rejects.toThrow(/não está disponível/)
+    await expect(book('ana', req('q1', 1, D1, 10), NOW)).rejects.toThrow(/já passou/)
+    await expect(book('ana', req('q1', 3, D1, 21), NOW)).rejects.toThrow(/23h/)
+    await expect(book('ana', req('q1', 1, '2026-12-09'), NOW)).rejects.toThrow(/7 dias/)
+    await block('adm', D1, [{ courtId: 'q1', hour: 20 }], 'Torneio', NOW)
+    await expect(book('ana', req('q1', 2), NOW)).rejects.toThrow(/ocupado/)
+    await unblock(D1, [{ courtId: 'q1', hour: 20 }])
+    await expect(book('ana', req('q1', 2), NOW)).resolves.toBeTruthy()
   })
 
   it('agendamento fechado recusa quem não é de teste', async () => {
     await db.doc('settings/courts').set({ open: false })
-    await expect(book('ana', slot('q1'), NOW)).rejects.toThrow(/ainda não está aberto/)
+    await expect(book('ana', req('q1'), NOW)).rejects.toThrow(/ainda não está aberto/)
     await db.doc('customers/ana').update({ tester: true })
-    await expect(book('ana', slot('q1'), NOW)).resolves.toBeTruthy()
+    await expect(book('ana', req('q1'), NOW)).resolves.toBeTruthy()
   })
 
-  it('crédito paga tudo ou parte', async () => {
+  it('crédito que cobre tudo confirma na hora; crédito parcial desconta do Pix', async () => {
     await person('ana', 5000)
-    const r = await book('ana', slot('q1'), NOW)
-    expect(r.paymentId).toBeNull()
-    expect((await booking(r.bookingId)).status).toBe('paid')
+    const a = await book('ana', req('q1'), NOW)
+    expect(a.status).toBe('paid')
+    expect((await slotOf('q1')).s).toBe('b')
     expect(await credit('ana')).toBe(1000)
-    const r2 = await book('ana', slot('q2', D2), NOW)
-    expect((await get(`payments/${r2.paymentId}`)).amount).toBe(2000)
+    const b = await book('ana', req('q2', 1, D2), NOW)
+    expect((await booking(b.bookingId)).request.amount).toBe(2000)
     expect(await credit('ana')).toBe(0)
+  })
+
+  it('sem chave Pix cadastrada o pedido sai sem o copia e cola', async () => {
+    await db.doc('settings/courtsPix').delete()
+    const { bookingId } = await book('ana', req('q1'), NOW)
+    expect((await booking(bookingId)).request.pix).toBeNull()
   })
 })
 
-describe('pagamento', () => {
-  it('não pagou a tempo: solta o horário e devolve o crédito usado', async () => {
+describe('equipe aceita e recusa', () => {
+  it('aceitar confirma e ocupa de vez; aceitar de novo não faz nada', async () => {
+    const { bookingId } = await book('ana', req('q1', 2), NOW)
+    await approve('adm', bookingId)
+    const b = await booking(bookingId)
+    expect(b).toMatchObject({ status: 'paid', request: null, waiting: false, funds: { credit: 0, pix: 8000 } })
+    expect(b.pendingUntil).toBeUndefined()
+    expect(await slotOf('q1', 20)).toMatchObject({ s: 'b', id: bookingId })
+    await expect(approve('adm', bookingId)).rejects.toThrow(/já foi resolvido/)
+  })
+
+  it('recusar solta os horários e devolve o crédito usado', async () => {
     await person('ana', 1000)
-    const r = await book('ana', slot('q2'), NOW)
-    expect(await credit('ana')).toBe(0)
-    await courtsTick(NOW + 14 * MIN)
-    expect((await booking(r.bookingId)).status).toBe('pending')
-    await courtsTick(NOW + 16 * MIN)
-    expect((await booking(r.bookingId)).status).toBe('expired')
-    expect(await slotOf('q2')).toBeUndefined()
+    const { bookingId } = await book('ana', req('q2', 2), NOW)
+    await refuse('adm', bookingId, 'Pix não chegou')
+    expect(await booking(bookingId)).toMatchObject({ status: 'refused', refusedReason: 'Pix não chegou', waiting: false })
+    expect(await slotOf('q2', 19)).toBeUndefined()
     expect(await credit('ana')).toBe(1000)
-    expect((await charge(r.paymentId!)).status).toBe('cancelled')
-    await expect(book('bia', slot('q2'), NOW + 16 * MIN)).resolves.toBeTruthy()
+    await expect(book('bia', req('q2', 2), NOW)).resolves.toBeTruthy()
   })
 
-  it('pagou no último segundo e o aviso não chegou: a rotina confere antes de soltar', async () => {
-    const r = await book('ana', slot('q2'), NOW)
-    await payRemote(r.paymentId!)
-    await courtsTick(NOW + 16 * MIN)
-    expect((await booking(r.bookingId)).status).toBe('paid')
-  })
-
-  it('aviso repetido não duplica nada', async () => {
-    const r = await booked('ana')
-    await Promise.all([checkPayment(r.paymentId, NOW), checkPayment(r.paymentId, NOW), courtsTick(NOW + 60 * MIN)])
-    const b = await booking(r.bookingId)
-    expect(b.funds.pix).toEqual([{ paymentId: r.paymentId, amount: 3000 }])
-    expect(await refundedOf(r.paymentId)).toBe(0)
-  })
-
-  it('pagamento atrasado: confirma se o horário segue livre', async () => {
-    const r = await book('ana', slot('q2'), NOW)
-    await courtsTick(NOW + 16 * MIN)
-    await payRemote(r.paymentId!)
-    await checkPayment(r.paymentId!, NOW + 17 * MIN)
-    expect((await booking(r.bookingId)).status).toBe('paid')
-    expect(await balance('ana')).toMatchObject({ paid: 3000, place: 3000 })
-  })
-
-  it('pagamento atrasado com o horário já de outra pessoa: devolve tudo e não mexe na outra', async () => {
-    const r = await book('ana', slot('q2'), NOW)
-    await courtsTick(NOW + 16 * MIN)
-    const other = await booked('bia', slot('q2'), NOW + 17 * MIN)
-    await payRemote(r.paymentId!)
-    await checkPayment(r.paymentId!, NOW + 18 * MIN)
-    expect(await refundedOf(r.paymentId!)).toBe(3000)
-    expect((await slotOf('q2')).id).toBe(other.bookingId)
-    await checkPayment(r.paymentId!, NOW + 19 * MIN)
-    expect(await refundedOf(r.paymentId!)).toBe(3000)
-  })
-
-  it('valor pago diferente do cobrado: devolve e solta o horário', async () => {
-    const r = await book('ana', slot('q1'), NOW)
-    await payRemote(r.paymentId!, 100)
-    await checkPayment(r.paymentId!, NOW)
-    expect((await booking(r.bookingId)).status).toBe('expired')
-    expect(await refundedOf(r.paymentId!)).toBe(100)
-    expect(await slotOf('q1')).toBeUndefined()
-  })
-
-  it('desistir solta o horário; se já tinha pago, vale o pagamento', async () => {
-    const r = await book('ana', slot('q2'), NOW)
-    await expect(abandon('bia', r.paymentId!, NOW)).rejects.toThrow(/não encontrado/)
-    await abandon('ana', r.paymentId!, NOW)
-    expect((await booking(r.bookingId)).status).toBe('cancelled')
-    expect(await slotOf('q2')).toBeUndefined()
-    const r2 = await book('ana', slot('q2'), NOW)
-    await payRemote(r2.paymentId!)
-    await abandon('ana', r2.paymentId!, NOW)
-    expect((await booking(r2.bookingId)).status).toBe('paid')
-  })
-
-  it('ninguém simula o pagamento de outra pessoa', async () => {
-    const r = await book('ana', slot('q2'), NOW)
-    await expect(simulate('bia', r.paymentId!, NOW)).rejects.toThrow(/não encontrado/)
+  it('aceitar e recusar ao mesmo tempo: só um vale', async () => {
+    const { bookingId } = await book('ana', req('q2'), NOW)
+    const rs = await Promise.allSettled([approve('adm', bookingId), refuse('adm', bookingId, '')])
+    expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
   })
 })
 
 describe('cancelar', () => {
-  it('até 1 hora antes: escolhe Pix de volta', async () => {
-    const r = await booked('ana')
-    expect(await cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, Date.parse('2026-12-01T18:00:00-03:00'))).toEqual({ pix: 3000, credit: 0 })
-    expect(await refundedOf(r.paymentId)).toBe(3000)
-    expect((await booking(r.bookingId)).refund).toEqual({ pix: 3000, credit: 0, pixDone: true })
-    expect(await slotOf('q3')).toBeUndefined()
+  it('pedido ainda não aceito: cancela; se disse que já pagou, vira devolução para a equipe conferir', async () => {
+    const a = await book('ana', req('q2'), NOW)
+    await cancel(a.bookingId, 'none', { uid: 'ana', staff: false }, NOW)
+    expect(await refunds(a.bookingId)).toHaveLength(0)
+    expect(await slotOf('q2')).toBeUndefined()
+    const b = await book('ana', req('q2'), NOW)
+    await cancel(b.bookingId, 'pix', { uid: 'ana', staff: false }, NOW)
+    const [r] = await refunds(b.bookingId)
+    expect(r).toMatchObject({ amount: 3000, kind: 'claimed', status: 'pending' })
+    await settleRefund('adm', r.id, 'dismissed')
+    expect((await booking(b.bookingId)).refund).toMatchObject({ pixDone: true, notReceived: true })
   })
-  it('ou deixa de crédito', async () => {
-    const r = await booked('ana')
-    await cancel(r.bookingId, 'credit', { uid: 'ana', staff: false }, NOW)
+
+  it('reserva aceita, até 1 hora antes: Pix de volta vira tarefa da equipe; crédito volta na hora', async () => {
+    const a = await confirmed('ana', req('q3', 2))
+    await cancel(a, 'pix', { uid: 'ana', staff: false }, Date.parse('2026-12-01T18:00:00-03:00'))
+    const [r] = await refunds(a)
+    expect(r).toMatchObject({ amount: 6000, kind: 'cancel', status: 'pending' })
+    expect((await booking(a)).refund).toEqual({ pix: 6000, credit: 0, pixDone: false })
+    await settleRefund('adm', r.id, 'done')
+    expect((await booking(a)).refund.pixDone).toBe(true)
+    const b = await confirmed('ana', req('q3', 1, D2))
+    await cancel(b, 'credit', { uid: 'ana', staff: false }, NOW)
     expect(await credit('ana')).toBe(3000)
-    expect(await refundedOf(r.paymentId)).toBe(0)
+    expect(await refunds(b)).toHaveLength(0)
   })
-  it('depois do prazo não cancela, mas a equipe consegue (chuva)', async () => {
-    const r = await booked('ana')
+
+  it('depois do prazo o cliente não cancela, a equipe sim (chuva)', async () => {
+    const a = await confirmed('ana')
     const late = Date.parse('2026-12-01T18:01:00-03:00')
-    await expect(cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, late)).rejects.toThrow(/1 hora/)
-    await cancel(r.bookingId, 'pix', { uid: 'adm', staff: true }, late)
-    expect(await refundedOf(r.paymentId)).toBe(3000)
+    await expect(cancel(a, 'pix', { uid: 'ana', staff: false }, late)).rejects.toThrow(/1 hora/)
+    await cancel(a, 'credit', { uid: 'adm', staff: true }, late)
+    expect(await credit('ana')).toBe(3000)
   })
-  it('cancelar duas vezes ao mesmo tempo devolve uma vez só', async () => {
-    const r = await booked('ana')
-    const rs = await Promise.allSettled([
-      cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, NOW),
-      cancel(r.bookingId, 'credit', { uid: 'ana', staff: false }, NOW),
-    ])
-    expect(rs.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
-    expect(await balance('ana')).toMatchObject({ paid: 3000, place: 3000 })
-  })
-  it('ninguém cancela a reserva de outra pessoa', async () => {
-    const r = await booked('ana')
-    await expect(cancel(r.bookingId, 'pix', { uid: 'bia', staff: false }, NOW)).rejects.toThrow(/não encontrada/)
-  })
-  it('pagou parte com crédito: o Pix devolve só o que entrou por Pix e o resto volta como crédito', async () => {
-    await person('ana', 1000)
-    const r = await booked('ana')
-    await cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, NOW)
-    expect(await refundedOf(r.paymentId)).toBe(2000)
-    expect(await credit('ana')).toBe(1000)
+
+  it('cancelar duas vezes ao mesmo tempo devolve uma vez só; ninguém cancela o de outra pessoa', async () => {
+    const a = await confirmed('ana')
+    await expect(cancel(a, 'pix', { uid: 'bia', staff: false }, NOW)).rejects.toThrow(/não encontrada/)
+    const rs = await Promise.allSettled([cancel(a, 'pix', { uid: 'ana', staff: false }, NOW), cancel(a, 'credit', { uid: 'ana', staff: false }, NOW)])
+    expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const back = (await refunds(a)).reduce((s, r) => s + r.amount, 0) + (await credit('ana'))
+    expect(back).toBe(3000)
   })
 })
 
-describe('trocar', () => {
-  it('mesmo preço: troca na hora, sem pagar', async () => {
-    const r = await booked('ana', slot('q3'))
-    expect(await change('ana', r.bookingId, slot('q2'), NOW)).toEqual({ bookingId: r.bookingId, paymentId: null })
-    expect(await slotOf('q3')).toBeUndefined()
-    expect(await slotOf('q2')).toMatchObject({ s: 'b', id: r.bookingId })
-    expect((await booking(r.bookingId)).courtName).toBe('Quadra 2')
+describe('trocar de quadra', () => {
+  it('mesmo valor troca na hora, com todas as horas', async () => {
+    const a = await confirmed('ana', req('q3', 2))
+    expect((await change('ana', a, slot('q2'), NOW)).waiting).toBe(false)
+    expect(await slotOf('q3', 19)).toBeUndefined()
+    expect(await slotOf('q3', 20)).toBeUndefined()
+    expect(await slotOf('q2', 20)).toMatchObject({ s: 'b', id: a })
+    expect(await booking(a)).toMatchObject({ courtName: 'Quadra 2', hours: 2, price: 6000 })
   })
-  it('30 para 40: paga só a diferença e mantém a antiga até pagar', async () => {
-    const r = await booked('ana', slot('q3'))
-    const t = await change('ana', r.bookingId, slot('q1'), NOW)
-    expect((await get(`payments/${t.paymentId}`)).amount).toBe(1000)
+
+  it('pode andar uma hora na mesma quadra, passando por cima do próprio horário', async () => {
+    const a = await confirmed('ana', req('q3', 2))
+    await change('ana', a, slot('q3', D1, 20), NOW)
+    expect(await slotOf('q3', 19)).toBeUndefined()
+    expect(await slotOf('q3', 20)).toMatchObject({ s: 'b', id: a })
+    expect(await slotOf('q3', 21)).toMatchObject({ s: 'b', id: a })
+  })
+
+  it('mais barata: a diferença vira crédito, e cancelar depois não devolve mais do que sobrou', async () => {
+    const a = await confirmed('ana', req('q1', 2))
+    await change('ana', a, slot('q2'), NOW)
+    expect(await credit('ana')).toBe(2000)
+    await cancel(a, 'pix', { uid: 'ana', staff: false }, NOW)
+    expect((await refunds(a))[0].amount).toBe(6000)
+  })
+
+  it('mais cara: guarda o novo horário, mantém o antigo e a equipe confirma a diferença', async () => {
+    const a = await confirmed('ana', req('q3', 2))
+    expect((await change('ana', a, slot('q1'), NOW)).waiting).toBe(true)
+    const b = await booking(a)
+    expect(b.change).toMatchObject({ courtId: 'q1', amount: 2000, price: 8000 })
+    expect(b.change.pix).toContain('540520.00')
     expect((await slotOf('q3')).s).toBe('b')
     expect((await slotOf('q1')).s).toBe('h')
-    await simulate('ana', t.paymentId!, NOW)
+    await approve('adm', a)
+    expect(await booking(a)).toMatchObject({ courtId: 'q1', price: 8000, change: null, waiting: false, funds: { credit: 0, pix: 8000 } })
     expect(await slotOf('q3')).toBeUndefined()
-    expect(await slotOf('q1')).toMatchObject({ s: 'b', id: r.bookingId, u: null })
-    expect(await booking(r.bookingId)).toMatchObject({ price: 4000, change: null, courtId: 'q1' })
-    await cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, NOW)
-    expect(await refundedOf(r.paymentId)).toBe(3000)
-    expect(await refundedOf(t.paymentId!)).toBe(1000)
+    expect(await slotOf('q1', 20)).toMatchObject({ s: 'b', id: a })
   })
-  it('não pagou a diferença: fica na quadra antiga', async () => {
-    const r = await booked('ana', slot('q3'))
-    await change('ana', r.bookingId, slot('q1'), NOW)
-    await courtsTick(NOW + 16 * MIN)
+
+  it('troca recusada ou desistida: fica como estava; se disse que pagou, vira devolução', async () => {
+    const a = await confirmed('ana', req('q3'))
+    await change('ana', a, slot('q1'), NOW)
+    await refuse('adm', a, '')
+    expect(await booking(a)).toMatchObject({ courtId: 'q3', status: 'paid', change: null })
+    expect(await slotOf('q1')).toBeUndefined()
+    await change('ana', a, slot('q1'), NOW)
+    await expect(change('ana', a, slot('q2'), NOW)).rejects.toThrow(/troca esperando/)
+    await expect(cancel(a, 'credit', { uid: 'ana', staff: false }, NOW)).rejects.toThrow(/troca esperando/)
+    await cancelChange('ana', a, true)
+    expect((await refunds(a))[0]).toMatchObject({ amount: 1000, kind: 'claimed' })
     expect(await slotOf('q1')).toBeUndefined()
     expect((await slotOf('q3')).s).toBe('b')
-    expect(await booking(r.bookingId)).toMatchObject({ status: 'paid', change: null, courtId: 'q3' })
   })
-  it('pagou a diferença tarde demais: devolve só ela', async () => {
-    const r = await booked('ana', slot('q3'))
-    const t = await change('ana', r.bookingId, slot('q1'), NOW)
-    await courtsTick(NOW + 16 * MIN)
-    await payRemote(t.paymentId!)
-    await checkPayment(t.paymentId!, NOW + 17 * MIN)
-    expect(await refundedOf(t.paymentId!)).toBe(1000)
-    expect(await balance('ana')).toMatchObject({ paid: 4000, place: 4000 })
-  })
-  it('40 para 30: a diferença vira crédito, e cancelar depois não devolve mais do que sobrou', async () => {
-    const r = await booked('ana', slot('q1'))
-    await change('ana', r.bookingId, slot('q2'), NOW)
-    expect(await credit('ana')).toBe(1000)
-    await cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, NOW)
-    expect(await refundedOf(r.paymentId)).toBe(3000)
-    expect(await credit('ana')).toBe(1000)
-    expect(await balance('ana')).toMatchObject({ paid: 4000, place: 4000 })
-  })
-  it('usa o crédito na diferença', async () => {
-    const r = await booked('ana', slot('q3'))
-    await db.doc('customers/ana').update({ credit: 1500 })
-    expect((await change('ana', r.bookingId, slot('q1'), NOW)).paymentId).toBeNull()
-    expect(await credit('ana')).toBe(500)
-  })
-  it('para outro dia respeita 1 hora por dia e o prazo de 1 hora antes', async () => {
-    const r = await booked('ana', slot('q3'))
-    await booked('ana', slot('q3', D2))
-    await expect(change('ana', r.bookingId, slot('q2', D2, 20), NOW)).rejects.toThrow(/1 hora por dia/)
-    await expect(change('ana', r.bookingId, slot('q2', D1, 21), Date.parse('2026-12-01T18:30:00-03:00'))).rejects.toThrow(/1 hora/)
-    await expect(change('bia', r.bookingId, slot('q2'), NOW)).rejects.toThrow(/não encontrada/)
-  })
-  it('horário ocupado: a troca falha e nada muda', async () => {
-    const r = await booked('ana', slot('q3'))
-    await booked('bia', slot('q2'))
-    await expect(change('ana', r.bookingId, slot('q2'), NOW)).rejects.toThrow(/outra pessoa/)
-    expect((await slotOf('q3')).id).toBe(r.bookingId)
-  })
-  it('cancelar com troca em aberto desfaz a troca e devolve tudo', async () => {
-    const r = await booked('ana', slot('q3'))
-    await change('ana', r.bookingId, slot('q1'), NOW)
-    await cancel(r.bookingId, 'credit', { uid: 'ana', staff: false }, NOW)
+
+  it('troca sem resposta até o novo horário começar: fica como estava', async () => {
+    const a = await confirmed('ana', req('q3', 1, D2, 9))
+    await change('ana', a, slot('q1', D1, 19), NOW)
+    await courtsTick(Date.parse('2026-12-01T19:00:00-03:00'))
+    expect(await booking(a)).toMatchObject({ courtId: 'q3', change: null, waiting: false })
     expect(await slotOf('q1')).toBeUndefined()
-    expect(await slotOf('q3')).toBeUndefined()
-    expect(await balance('ana')).toMatchObject({ paid: 3000, place: 3000 })
+  })
+
+  it('pedido ainda não aceito: troca na hora para o mesmo valor; outro valor pede para refazer', async () => {
+    const { bookingId } = await book('ana', req('q3', 2), NOW)
+    await change('ana', bookingId, slot('q2'), NOW)
+    expect(await booking(bookingId)).toMatchObject({ status: 'pending', courtId: 'q2' })
+    expect((await slotOf('q2', 20)).s).toBe('h')
+    expect(await slotOf('q3', 19)).toBeUndefined()
+    await expect(change('ana', bookingId, slot('q1'), NOW)).rejects.toThrow(/cancele o pedido/)
+  })
+
+  it('horário ocupado, prazo vencido ou reserva de outra pessoa: nada muda', async () => {
+    const a = await confirmed('ana', req('q3'))
+    await confirmed('bia', req('q2'))
+    await expect(change('ana', a, slot('q2'), NOW)).rejects.toThrow(/reservado/)
+    await expect(change('bia', a, slot('q1', D2), NOW)).rejects.toThrow(/não encontrada/)
+    await expect(change('ana', a, slot('q1', D2), Date.parse('2026-12-01T18:30:00-03:00'))).rejects.toThrow(/1 hora/)
+    expect((await slotOf('q3')).id).toBe(a)
   })
 })
 
-describe('devolução e bloqueio', () => {
-  it('devolução que falha fica na fila e é refeita sem pagar duas vezes', async () => {
-    const r = await booked('ana')
-    await payRemote(r.paymentId, 1) // provedor recusa: devolução maior que o pago
-    await cancel(r.bookingId, 'pix', { uid: 'ana', staff: false }, NOW)
-    const q = (await db.collection('refunds').get()).docs[0]
-    expect(q.data()).toMatchObject({ status: 'pending', tries: 1, amount: 3000 })
-    expect((await booking(r.bookingId)).refund.pixDone).toBe(false)
-    await payRemote(r.paymentId, 3000)
-    await Promise.all([processRefund(q.id), processRefund(q.id)])
-    expect(await refundedOf(r.paymentId)).toBe(3000)
-    expect((await booking(r.bookingId)).refund.pixDone).toBe(true)
-  })
-  it('bloquear pula os horários já reservados', async () => {
-    await booked('ana', slot('q3'))
+describe('bloqueio', () => {
+  it('bloquear pula horários com pedido ou reserva', async () => {
+    await book('ana', req('q3'), NOW)
     expect(await block('adm', D1, [{ courtId: 'q3', hour: 19 }, { courtId: 'q3', hour: 20 }], '', NOW)).toEqual({ blocked: 1, skipped: 1 })
-    expect((await slotOf('q3')).s).toBe('b')
+    expect((await slotOf('q3')).s).toBe('h')
   })
 })

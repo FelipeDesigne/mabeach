@@ -17,11 +17,16 @@ Projeto separado do app da MA Madeiras (repositório e Firebase próprios: `ma-b
 
 ## Quadras
 
-- Regras no painel (aba Regras): horários, 1 hora por pessoa por dia, até 1 semana antes, cancelar ou trocar até 1 hora antes, 15 min para pagar.
-- Cancelou: Pix de volta ou crédito. Troca para quadra mais cara paga a diferença; mais barata vira crédito. Quem não vai perde o horário.
-- Tudo é decidido no servidor (`functions/src/courts`). A sessão do cliente é separada da sessão da equipe.
-- **Pagamento ainda simulado**: no site de verdade só reservam os celulares de `COURTS_TEST_PHONES` (em `functions/.env`, com 55 e DDD,
-  separados por vírgula; vale para contas criadas depois). Para ligar o Mercado Pago: `docs/PROMPT-MERCADO-PAGO.md`.
+- O cliente escolhe a quadra, o dia e quantas horas quiser (sempre horas cheias, uma seguida da outra) e envia o pedido.
+  Os horários ficam **travados na hora** e aparece um Pix "copia e cola" com o valor e o código do pedido (montado pelo
+  próprio sistema, sem banco, com a chave cadastrada em Regras).
+- A equipe confere no banco e **aceita ou recusa** em `/admin/quadras`, aba Pedidos (chega aviso no celular de ADM e Gerente
+  com os avisos ligados). Os horários só voltam a ficar livres se a equipe recusar, se o cliente desistir ou se o horário passar.
+- Troca de quadra, dia ou hora (mesma quantidade de horas): mesmo valor ou mais barata troca na hora (a diferença vira crédito);
+  mais cara, o cliente paga a diferença e a equipe confirma. Pedido ainda não confirmado troca na hora se o valor for o mesmo.
+- Cancelar até 1 hora antes: crédito na hora ou Pix de volta (vira tarefa em "Devoluções a fazer", que a equipe marca quando fizer).
+- Até 3 pedidos esperando por pessoa. Tudo é decidido no servidor (`functions/src/courts`). A sessão do cliente é separada da equipe.
+- `/quadras` está fora do Google (`noindex`). Para confirmar o Pix sozinho no futuro: `docs/PROMPT-MERCADO-PAGO.md`.
 
 ## Funções da equipe
 
@@ -70,7 +75,7 @@ Abra `http://localhost:5173/m/TesteMesa01abcdefgh` (cardápio da mesa 1) e `http
 
 ```bash
 npm --prefix functions test          # distribuição dos chamados (rodízio)
-npm run test:courts                  # reservas, troca, crédito, devolução e reserva dupla (emulador)
+npm run test:courts                  # pedidos, aceite, troca, crédito, devolução e reserva dupla (emulador)
 npm run test:rules                   # regras de segurança (precisa do JAVA_TOOL_OPTIONS acima no Windows)
 ```
 

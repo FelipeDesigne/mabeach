@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { collection, deleteDoc, doc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore'
-import { ChevronLeft, ChevronRight, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Star, Trash2, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, ImagePlus, KeyRound, Lock, MessageCircle, Pencil, Plus, Star, Trash2, X } from 'lucide-react'
 import { callFn, db, errorMessage, getStorageLazy } from '../../lib/firebase'
 import { col, useLiveDoc, useLiveQuery, useNow } from '../../lib/data'
 import { compressImage } from '../../lib/image'
@@ -10,13 +10,16 @@ import { Badge, Button, Field, Input, Modal, Notice, Select, Spinner, Switch } f
 import { useDialogs } from '../../components/dialogs'
 import { useAuth } from '../auth/AuthProvider'
 import { PageTitle } from './AdminLayout'
+import { useCourtsTodo } from './courtsTodo'
 import { CourtArt, courtMark } from '../courts/CourtArt'
 import { addDays, dateOf, normalizePhone, refundPlan, slotKey, slotStart } from '../courts/rules'
-import { hourRange, longDate, maskPhone, phoneLabel, whatsappUrl } from '../courts/format'
-import { DEFAULT_CONFIG, MAX_PHOTOS, type Booking, type Court, type CourtDay, type CourtPhoto, type CourtsConfig, type Customer } from '../courts/types'
+import type { PixSettings } from '../../../functions/src/courts/pix'
+import { hourRange, hoursLabel, longDate, maskPhone, mediumDate, phoneLabel, whatsappUrl } from '../courts/format'
+import { DEFAULT_CONFIG, MAX_PHOTOS, type Booking, type Court, type CourtDay, type CourtPhoto, type CourtsConfig, type Customer, type Refund } from '../courts/types'
 
 const admin = <R,>(data: { action: string } & Record<string, unknown>) => callFn<typeof data, R>('courtsAdmin', data)
 const TABS = [
+  { id: 'pedidos', label: 'Pedidos' },
   { id: 'agenda', label: 'Agenda' },
   { id: 'quadras', label: 'Quadras e preços' },
   { id: 'clientes', label: 'Clientes' },
@@ -25,7 +28,8 @@ const TABS = [
 
 export function CourtsAdmin() {
   const [params, setParams] = useSearchParams()
-  const tab = TABS.find((t) => t.id === params.get('aba'))?.id ?? 'agenda'
+  const tab = TABS.find((t) => t.id === params.get('aba'))?.id ?? 'pedidos'
+  const todo = useCourtsTodo()
   const list = useLiveQuery<Court>(col('courts'), [])
   const config = useLiveDoc<CourtsConfig>('settings/courts', DEFAULT_CONFIG)
   const courts = useMemo(() => [...list.data].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'pt-BR')), [list.data])
@@ -43,6 +47,7 @@ export function CourtsAdmin() {
             className={`min-h-11 shrink-0 rounded-full px-4 text-sm font-semibold ${tab === t.id ? 'bg-navy text-beige' : 'bg-white ring-1 ring-line ring-inset hover:bg-beige-200'}`}
           >
             {t.label}
+            {t.id === 'pedidos' && todo > 0 && <span className="ml-2 rounded-full bg-danger px-2 py-0.5 text-xs text-white tabular-nums">{todo}</span>}
           </button>
         ))}
       </div>
@@ -50,6 +55,8 @@ export function CourtsAdmin() {
         <Spinner />
       ) : list.error ? (
         <Notice tone="danger">Não foi possível carregar as quadras.</Notice>
+      ) : tab === 'pedidos' ? (
+        <Requests />
       ) : tab === 'agenda' ? (
         <Agenda courts={courts} config={config.data} onGoCourts={() => setParams({ aba: 'quadras' })} />
       ) : tab === 'quadras' ? (
@@ -63,9 +70,219 @@ export function CourtsAdmin() {
   )
 }
 
+// ---------- Pedidos ----------
+
+const askedAt = (b: Booking) => (b.change ?? b.request)?.at?.toMillis() ?? 0
+const slotText = (s: { courtName: string; date: string; hour: number; hours: number }) => `${s.courtName}, ${mediumDate(s.date)}, ${hourRange(s.hour, s.hours)}`
+const firstName = (name: string) => name.trim().split(' ')[0]
+
+function Requests() {
+  const waiting = useLiveQuery<Booking>(query(collection(db, 'bookings'), where('waiting', '==', true)), [])
+  const refunds = useLiveQuery<Refund>(query(collection(db, 'refunds'), where('status', '==', 'pending')), [])
+  const list = [...waiting.data].sort((a, b) => askedAt(a) - askedAt(b))
+  const toReturn = [...refunds.data].sort((a, b) => (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0))
+  if (waiting.loading || refunds.loading) return <Spinner />
+  return (
+    <div className="flex flex-col gap-8">
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-bold">Esperando confirmação</h2>
+        {list.length ? (
+          <ul className="grid gap-3 lg:grid-cols-2">
+            {list.map((b) => (
+              <RequestCard key={b.id} b={b} />
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-2xl bg-white p-5 text-muted ring-1 ring-line">Nenhum pedido esperando. Quando alguém pedir uma quadra, aparece aqui.</p>
+        )}
+      </section>
+      {toReturn.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-bold">Devoluções a fazer</h2>
+          <ul className="grid gap-3 lg:grid-cols-2">
+            {toReturn.map((r) => (
+              <RefundCard key={r.id} r={r} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}
+
+/** Um pedido: quem, o quê, quanto receber e o código que aparece no Pix. */
+function RequestCard({ b }: { b: Booking }) {
+  const { ask, notify } = useDialogs()
+  const [refusing, setRefusing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const now = useNow(60000)
+  const req = b.change ?? b.request
+  if (!req) return null
+  const target = b.change ?? b
+  const minutes = Math.max(0, Math.round((now - (req.at?.toMillis() ?? now)) / 60000))
+  const since = minutes < 60 ? `há ${minutes} min` : minutes < 1440 ? `há ${Math.round(minutes / 60)} h` : `há ${Math.round(minutes / 1440)} dia(s)`
+
+  async function accept() {
+    const ok = await ask({
+      title: `Confirmar o pedido de ${firstName(b.customerName)}?`,
+      message: `Confira no banco se o Pix de ${money(req!.amount)} chegou. No extrato, o código do pedido aparece como MAB${req!.code}.`,
+      confirmLabel: 'Já recebi, confirmar',
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      await admin({ action: 'approve', bookingId: b.id })
+      const text = b.change
+        ? `Oi, ${firstName(b.customerName)}! Sua troca no MA Beach está confirmada: ${slotText(target)}.`
+        : `Oi, ${firstName(b.customerName)}! Sua reserva no MA Beach está confirmada: ${slotText(target)}. Até lá!`
+      await notify({
+        title: 'Confirmado',
+        message: (
+          <a href={whatsappUrl(b.customerPhone, text)} target="_blank" rel="noopener noreferrer" className="font-semibold text-navy underline underline-offset-4">
+            Avisar {firstName(b.customerName)} no WhatsApp
+          </a>
+        ),
+      })
+    } catch (err) {
+      await notify({ title: 'Não deu para confirmar', message: errorMessage(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="flex flex-col gap-4 rounded-2xl bg-white p-4 ring-1 ring-line">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="font-bold">{b.customerName}</p>
+          <a href={whatsappUrl(b.customerPhone)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm font-semibold underline underline-offset-4">
+            <MessageCircle className="size-3.5" aria-hidden /> {phoneLabel(b.customerPhone)}
+          </a>
+        </div>
+        <span className="flex items-center gap-2 text-xs text-muted">
+          {b.change ? <Badge tone="warning">Troca de quadra</Badge> : <Badge tone="navy">Novo pedido</Badge>}
+          {since}
+        </span>
+      </div>
+      {b.change ? (
+        <div className="text-sm">
+          <p className="text-muted">{slotText(b)}</p>
+          <p className="flex items-center gap-1.5 font-semibold">
+            <ArrowRight className="size-4 shrink-0" aria-hidden /> {slotText(b.change)}
+          </p>
+        </div>
+      ) : (
+        <p className="text-sm font-semibold">
+          {slotText(b)} <span className="font-normal text-muted">({hoursLabel(b.hours)})</span>
+        </p>
+      )}
+      <div className="flex items-end justify-between gap-4 rounded-xl bg-beige p-3">
+        <div>
+          <p className="text-xs text-muted">{b.change ? 'Diferença a receber' : 'Receber no Pix'}</p>
+          <p className="text-2xl font-bold tabular-nums">{money(req.amount)}</p>
+          {req.creditUsed > 0 && <p className="text-xs text-muted">Mais {money(req.creditUsed)} pagos com crédito.</p>}
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-muted">Código do pedido</p>
+          <p className="font-bold tracking-wider">{req.code}</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="danger" onClick={() => setRefusing(true)} disabled={busy}>
+          <X className="size-4" aria-hidden /> Recusar
+        </Button>
+        <Button onClick={accept} busy={busy}>
+          <Check className="size-4" aria-hidden /> Aceitar
+        </Button>
+      </div>
+      {refusing && <RefuseModal b={b} onClose={() => setRefusing(false)} />}
+    </li>
+  )
+}
+
+function RefuseModal({ b, onClose }: { b: Booking; onClose: () => void }) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await admin({ action: 'refuse', bookingId: b.id, reason: reason.trim() })
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal open onClose={onClose} title={b.change ? 'Recusar a troca?' : 'Recusar o pedido?'}>
+      <form onSubmit={save} className="flex flex-col gap-4">
+        <p className="text-sm text-muted">
+          {b.change ? `${firstName(b.customerName)} continua com a reserva de antes.` : 'Os horários voltam a ficar livres para outras pessoas.'}
+        </p>
+        <Field label="Motivo" hint="Opcional. O cliente vê.">
+          {(id) => <Input id={id} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={120} placeholder="O Pix não chegou" />}
+        </Field>
+        {error && <Notice tone="danger">{error}</Notice>}
+        <Button type="submit" variant="solidDanger" busy={busy}>
+          Recusar
+        </Button>
+      </form>
+    </Modal>
+  )
+}
+
+/** Devolução que a equipe faz pelo app do banco e depois marca aqui. */
+function RefundCard({ r }: { r: Refund }) {
+  const [busy, setBusy] = useState<'' | 'done' | 'no'>('')
+  const { ask, notify } = useDialogs()
+  async function settle(done: boolean) {
+    if (!done) {
+      const ok = await ask({ title: 'Esse Pix não chegou?', message: `${firstName(r.customerName)} vai ver que o MA Beach não encontrou o pagamento.`, confirmLabel: 'Não chegou' })
+      if (!ok) return
+    }
+    setBusy(done ? 'done' : 'no')
+    try {
+      await admin({ action: done ? 'refundDone' : 'refundNotReceived', refundId: r.id })
+    } catch (err) {
+      await notify({ title: 'Não deu para salvar', message: errorMessage(err) })
+      setBusy('')
+    }
+  }
+  return (
+    <li className="flex flex-col gap-3 rounded-2xl bg-white p-4 ring-1 ring-line">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="font-bold">{r.customerName}</p>
+          <a href={whatsappUrl(r.customerPhone)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm font-semibold underline underline-offset-4">
+            <MessageCircle className="size-3.5" aria-hidden /> {phoneLabel(r.customerPhone)}
+          </a>
+        </div>
+        <p className="text-2xl font-bold tabular-nums">{money(r.amount)}</p>
+      </div>
+      <p className="text-sm text-muted">
+        {r.kind === 'claimed'
+          ? 'Desistiu de um pedido que ainda não estava confirmado e diz que já tinha pago. Confira no banco antes de devolver.'
+          : 'Cancelou a reserva e escolheu receber de volta no Pix.'}
+      </p>
+      <div className={`grid gap-2 ${r.kind === 'claimed' ? 'grid-cols-2' : ''}`}>
+        {r.kind === 'claimed' && (
+          <Button variant="secondary" onClick={() => settle(false)} busy={busy === 'no'} disabled={!!busy}>
+            Não recebi
+          </Button>
+        )}
+        <Button onClick={() => settle(true)} busy={busy === 'done'} disabled={!!busy}>
+          <Check className="size-4" aria-hidden /> Já devolvi
+        </Button>
+      </div>
+    </li>
+  )
+}
+
 // ---------- Agenda ----------
 
-type Refund = { id: string; amount: number; customerName?: string; status: string }
 type Block = { id: string; date: string; courtId: string; hour: number; note: string }
 
 function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: CourtsConfig; onGoCourts: () => void }) {
@@ -79,7 +296,6 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
   const day = useLiveDoc<CourtDay>(`courtDays/${date}`, { date, slots: {} })
   const bookings = useLiveQuery<Booking>(query(collection(db, 'bookings'), where('date', '==', date)), [date])
   const blocks = useLiveQuery<Block>(query(collection(db, 'courtBlocks'), where('date', '==', date)), [date])
-  const refunds = useLiveQuery<Refund>(query(collection(db, 'refunds'), where('status', '==', 'failed')), [])
 
   const active = courts.filter((c) => c.active)
   if (!active.length) {
@@ -95,6 +311,7 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
   const slots = day.data.date === date ? day.data.slots : {}
   const ofDay = bookings.data.filter((b) => b.date === date)
   const paid = ofDay.filter((b) => b.status === 'paid')
+  const paidHours = paid.reduce((a, b) => a + b.hours, 0)
   const go = (d: string) => {
     setDate(d)
     setBlocking(null)
@@ -119,9 +336,6 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
   const cell = 'flex h-11 w-full flex-col items-center justify-center rounded-xl px-1 text-xs leading-tight'
   return (
     <div className="flex flex-col gap-5">
-      {refunds.data.map((r) => (
-        <FailedRefund key={r.id} r={r} />
-      ))}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1">
           <Button variant="ghost" onClick={() => go(addDays(date, -1))} aria-label="Dia anterior" className="px-3">
@@ -159,7 +373,7 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
         <p className="text-sm text-muted">
           {blocking
             ? 'Toque nos horários livres que quer bloquear (manutenção, evento, aula).'
-            : `${paid.length} ${paid.length === 1 ? 'horário reservado' : 'horários reservados'}, ${money(paid.reduce((a, b) => a + b.price, 0))}`}
+            : `${paidHours} ${paidHours === 1 ? 'hora confirmada' : 'horas confirmadas'}, ${money(paid.reduce((a, b) => a + b.price, 0))}`}
         </p>
       </div>
 
@@ -192,7 +406,7 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
                   const key = slotKey(c.id, h)
                   const slot = slots[key]
                   const past = slotStart(date, h) + 3600000 <= now
-                  const b = ofDay.find((x) => x.courtId === c.id && x.hour === h && (x.status === 'paid' || x.status === 'pending'))
+                  const b = ofDay.find((x) => x.courtId === c.id && h >= x.hour && h < x.hour + x.hours && (x.status === 'paid' || x.status === 'pending'))
                   if (b) {
                     return (
                       <td key={c.id}>
@@ -203,7 +417,7 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
                           className={`${cell} font-semibold disabled:opacity-40 ${b.status === 'paid' ? 'bg-navy text-beige' : 'bg-sun'}`}
                         >
                           <span className="w-full truncate text-center">{b.customerName.split(' ')[0]}</span>
-                          <span className="font-normal">{b.status === 'paid' ? 'Pago' : 'Pagando'}</span>
+                          <span className="font-normal">{b.status === 'paid' ? 'Confirmado' : 'Aguardando'}</span>
                         </button>
                       </td>
                     )
@@ -219,7 +433,7 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
                       </td>
                     )
                   }
-                  if (slot) return <td key={c.id}><span className={`${cell} bg-sun`}>Trocando</span></td>
+                  if (slot) return <td key={c.id}><span className={`${cell} bg-sun`}>Pedido de troca</span></td>
                   if (blocking && !past) {
                     const on = blocking.has(key)
                     return (
@@ -261,35 +475,6 @@ function Agenda({ courts, config, onGoCourts }: { courts: Court[]; config: Court
   )
 }
 
-function FailedRefund({ r }: { r: Refund }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  async function retry() {
-    setBusy(true)
-    setError('')
-    try {
-      const out = await admin<{ status: string }>({ action: 'retryRefund', refundId: r.id })
-      if (out.status !== 'done') setError('Ainda não deu certo. Tente mais tarde.')
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Notice tone="danger">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span>
-          A devolução de {money(r.amount)} {r.customerName ? `para ${r.customerName} ` : ''}não foi concluída. {error}
-        </span>
-        <Button variant="danger" onClick={retry} busy={busy}>
-          Tentar de novo
-        </Button>
-      </div>
-    </Notice>
-  )
-}
-
 function BlockModal({ date, slots, onClose }: { date: string; slots: { courtId: string; hour: number }[]; onClose: (done: boolean) => void }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -327,7 +512,7 @@ function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const plan = refundPlan(b.funds, 'pix')
-  const pix = plan.pix.reduce((a, p) => a + p.amount, 0)
+  const pix = plan.pix
 
   async function cancel() {
     if (!method) return
@@ -346,10 +531,10 @@ function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
       <div className="flex flex-col gap-4">
         <div>
           <p className="font-bold">
-            {b.courtName} <Badge tone={b.status === 'paid' ? 'success' : 'warning'}>{b.status === 'paid' ? 'Pago' : 'Esperando o Pix'}</Badge>
+            {b.courtName} <Badge tone={b.status === 'paid' ? 'success' : 'warning'}>{b.status === 'paid' ? 'Confirmado' : 'Aguardando confirmação'}</Badge>
           </p>
           <p className="first-letter:uppercase">
-            {longDate(b.date)}, {hourRange(b.hour)}
+            {longDate(b.date)}, {hourRange(b.hour, b.hours)}
           </p>
           <p className="mt-1 text-sm text-muted">
             {money(b.price)}
@@ -364,7 +549,9 @@ function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
         >
           <MessageCircle className="size-4" aria-hidden /> {phoneLabel(b.customerPhone)}
         </a>
-        {b.status === 'paid' && (
+        {b.status === 'pending' && <p className="text-sm text-muted">Aceite ou recuse este pedido na aba Pedidos.</p>}
+        {b.status === 'paid' && b.change && <p className="text-sm text-muted">Tem uma troca esperando na aba Pedidos.</p>}
+        {b.status === 'paid' && !b.change && (
           <div className="flex flex-col gap-3 border-t border-line pt-4">
             <Field label="Cancelar esta reserva" hint="Use em caso de chuva ou manutenção. O horário volta a ficar livre.">
               {(id) => (
@@ -372,7 +559,7 @@ function BookingModal({ b, onClose }: { b: Booking; onClose: () => void }) {
                   <option value="">Não cancelar</option>
                   {pix > 0 && (
                     <option value="pix">
-                      Devolver {money(pix)} por Pix{plan.credit > 0 ? ` e ${money(plan.credit)} em crédito` : ''}
+                      Devolver {money(pix)} por Pix (você faz no banco){plan.credit > 0 ? ` e ${money(plan.credit)} em crédito` : ''}
                     </option>
                   )}
                   <option value="credit">Deixar {money(b.price)} de crédito</option>
@@ -683,19 +870,8 @@ function Rules({ config }: { config: CourtsConfig }) {
     if (c.lastHour < c.firstHour) return setMsg({ tone: 'danger', text: 'O último horário precisa ser depois do primeiro.' })
     setBusy(true)
     try {
-      const { open, firstHour, lastHour, windowDays, cancelLimitMin, holdMin, maxPerDay } = c
-      await setDoc(doc(db, 'settings', 'courts'), {
-        open,
-        firstHour,
-        lastHour,
-        windowDays,
-        cancelLimitMin,
-        holdMin,
-        maxPerDay,
-        contactWhatsapp: contact,
-        updatedAt: serverTimestamp(),
-        updatedBy: user!.uid,
-      })
+      const { open, firstHour, lastHour, windowDays, cancelLimitMin } = c
+      await setDoc(doc(db, 'settings', 'courts'), { open, firstHour, lastHour, windowDays, cancelLimitMin, contactWhatsapp: contact, updatedAt: serverTimestamp(), updatedBy: user!.uid })
       setMsg({ tone: 'success', text: 'Salvo.' })
     } catch (err) {
       setMsg({ tone: 'danger', text: errorMessage(err) })
@@ -704,7 +880,7 @@ function Rules({ config }: { config: CourtsConfig }) {
     }
   }
 
-  const pick = (label: string, key: 'firstHour' | 'lastHour' | 'windowDays' | 'cancelLimitMin' | 'holdMin' | 'maxPerDay', options: [number, string][], hint?: string) => {
+  const pick = (label: string, key: 'firstHour' | 'lastHour' | 'windowDays' | 'cancelLimitMin', options: [number, string][], hint?: string) => {
     // Um valor salvo fora da lista continua aparecendo.
     const all = options.some(([v]) => v === c[key]) ? options : [...options, [c[key], String(c[key])] as [number, string]]
     return (
@@ -722,28 +898,101 @@ function Rules({ config }: { config: CourtsConfig }) {
     )
   }
   return (
-    <form onSubmit={save} className="flex max-w-xl flex-col gap-5">
-      <label className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 ring-1 ring-line">
-        <span>
-          <span className="font-semibold">Agendamento aberto</span>
-          <span className="block text-sm text-muted">Desligado, os clientes veem que o agendamento abre em breve.</span>
-        </span>
-        <Switch checked={c.open} onChange={(open) => patch({ open })} label="Agendamento aberto" />
-      </label>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {pick('Primeiro horário', 'firstHour', range(0, 23).map((h) => [h, hourRange(h)]))}
-        {pick('Último horário', 'lastHour', range(0, 23).map((h) => [h, hourRange(h)]))}
-        {pick('Horários por pessoa, por dia', 'maxPerDay', range(1, 4).map((n) => [n, n === 1 ? '1 hora' : `${n} horas`]))}
-        {pick('Antecedência para agendar', 'windowDays', [[1, 'Até amanhã'], [3, '3 dias'], [7, '1 semana'], [14, '2 semanas'], [30, '30 dias']])}
-        {pick('Cancelar ou trocar até', 'cancelLimitMin', [[0, 'A hora do jogo'], [30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [360, '6 horas antes'], [720, '12 horas antes'], [1440, '1 dia antes']])}
-        {pick('Tempo para pagar o Pix', 'holdMin', [[5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [30, '30 minutos']], 'Depois disso o horário volta a ficar livre.')}
+    <div className="flex max-w-xl flex-col gap-10">
+      <form onSubmit={save} className="flex flex-col gap-5">
+        <label className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 ring-1 ring-line">
+          <span>
+            <span className="font-semibold">Agendamento aberto</span>
+            <span className="block text-sm text-muted">Desligado, os clientes veem que o agendamento abre em breve.</span>
+          </span>
+          <Switch checked={c.open} onChange={(open) => patch({ open })} label="Agendamento aberto" />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {pick('Primeiro horário', 'firstHour', range(0, 23).map((h) => [h, hourRange(h)]))}
+          {pick('Último horário', 'lastHour', range(0, 23).map((h) => [h, hourRange(h)]))}
+          {pick('Antecedência para agendar', 'windowDays', [[1, 'Até amanhã'], [3, '3 dias'], [7, '1 semana'], [14, '2 semanas'], [30, '30 dias']])}
+          {pick('Cancelar ou trocar até', 'cancelLimitMin', [[0, 'A hora do jogo'], [30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [360, '6 horas antes'], [720, '12 horas antes'], [1440, '1 dia antes']])}
+        </div>
+        <Field label="WhatsApp do MA Beach" hint="Os clientes mandam o comprovante e pedem senha nova por aqui.">
+          {(id) => <Input id={id} value={whats} onChange={(e) => setWhats(maskPhone(e.target.value))} inputMode="tel" placeholder="(43) 99999-9999" />}
+        </Field>
+        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        <Button type="submit" busy={busy} className="self-start">
+          Salvar
+        </Button>
+      </form>
+      <PixForm />
+    </div>
+  )
+}
+
+const KEY_TYPES: { id: PixSettings['keyType']; label: string; placeholder: string }[] = [
+  { id: 'phone', label: 'Celular', placeholder: '(43) 99999-9999' },
+  { id: 'email', label: 'E-mail', placeholder: 'nome@email.com' },
+  { id: 'random', label: 'Chave aleatória', placeholder: '1a2b3c4d-...' },
+  { id: 'cpf', label: 'CPF', placeholder: '000.000.000-00' },
+  { id: 'cnpj', label: 'CNPJ', placeholder: '00.000.000/0000-00' },
+]
+
+/** Chave Pix que aparece no QR code dos pedidos. */
+function PixForm() {
+  const saved = useLiveDoc<PixSettings & { key: string }>('settings/courtsPix', { keyType: 'phone', key: '', name: '', city: '' })
+  const [form, setForm] = useState<PixSettings | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
+  useEffect(() => {
+    if (!saved.loading && !form) setForm(saved.data)
+  }, [saved.loading, saved.data, form])
+  if (!form) return <Spinner />
+  const type = KEY_TYPES.find((t) => t.id === form.keyType) ?? KEY_TYPES[0]
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setMsg(null)
+    if (!form!.key.trim() || form!.name.trim().length < 2 || form!.city.trim().length < 2) return setMsg({ tone: 'danger', text: 'Preencha a chave, o nome e a cidade.' })
+    setBusy(true)
+    try {
+      const { keyType, key, name, city } = form!
+      await admin({ action: 'savePix', keyType, key, name, city })
+      setMsg({ tone: 'success', text: 'Salvo. Os próximos pedidos já saem com esta chave.' })
+    } catch (err) {
+      setMsg({ tone: 'danger', text: errorMessage(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const set = (p: Partial<PixSettings>) => setForm((old) => ({ ...old!, ...p }))
+  return (
+    <form onSubmit={save} className="flex flex-col gap-4 border-t border-line pt-8">
+      <div>
+        <h2 className="text-lg font-bold">Pix para receber</h2>
+        <p className="text-sm text-muted">Vai no QR code de cada pedido, com o valor e o código do pedido. Prefira a chave aleatória ou o celular.</p>
       </div>
-      <Field label="WhatsApp para os clientes" hint="Aparece para quem esqueceu a senha.">
-        {(id) => <Input id={id} value={whats} onChange={(e) => setWhats(maskPhone(e.target.value))} inputMode="tel" placeholder="(43) 99999-9999" />}
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
+        <Field label="Tipo de chave">
+          {(id) => (
+            <Select id={id} value={form.keyType} onChange={(e) => set({ keyType: e.target.value as PixSettings['keyType'], key: '' })}>
+              {KEY_TYPES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Chave Pix">
+          {(id) => <Input id={id} value={form.key} onChange={(e) => set({ key: e.target.value })} placeholder={type.placeholder} autoCapitalize="none" spellCheck={false} maxLength={80} />}
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nome de quem recebe" hint="Como aparece no banco.">
+          {(id) => <Input id={id} value={form.name} onChange={(e) => set({ name: e.target.value })} maxLength={60} />}
+        </Field>
+        <Field label="Cidade">{(id) => <Input id={id} value={form.city} onChange={(e) => set({ city: e.target.value })} maxLength={40} />}</Field>
+      </div>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       <Button type="submit" busy={busy} className="self-start">
-        Salvar
+        Salvar chave Pix
       </Button>
     </form>
   )

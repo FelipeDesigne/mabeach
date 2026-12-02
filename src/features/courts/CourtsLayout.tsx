@@ -33,7 +33,7 @@ function Shell() {
   const onAgenda = pathname === '/quadras' || /^\/quadras\/(q|horarios)(\/|$)/.test(pathname)
   const on = (to: string, active: boolean) => active || (to === '/quadras' && onAgenda)
   const open = config.open || profile?.tester === true
-  const closedHere = ready && !open && !/^\/quadras\/(entrar|conta|meus|pagar)/.test(pathname)
+  const closedHere = ready && !open && !/^\/quadras\/(entrar|conta|meus|pedido)/.test(pathname)
 
   return (
     <div className="min-h-dvh pb-24 sm:pb-10">

@@ -216,7 +216,7 @@ service cloud.firestore {
     }
 
     // ---------- Quadras ----------
-    // Reservas, pagamentos, crédito e ocupação são escritos só pelo servidor (função `courts`).
+    // Pedidos, reservas, crédito, devoluções e ocupação são escritos só pelo servidor (funções `courts` e `courtsAdmin`).
     // O cliente das quadras tem conta sem função: cada um lê só o que é seu.
     function isOwner() { return signedIn() && resource.data.uid == request.auth.uid; }
 
@@ -225,14 +225,18 @@ service cloud.firestore {
       allow write: if isManager() && validCourts(request.resource.data);
 
       function validCourts(d) {
-        return d.keys().hasOnly(['open', 'firstHour', 'lastHour', 'windowDays', 'cancelLimitMin', 'holdMin', 'maxPerDay', 'contactWhatsapp', 'updatedAt', 'updatedBy'])
+        return d.keys().hasOnly(['open', 'firstHour', 'lastHour', 'windowDays', 'cancelLimitMin', 'contactWhatsapp', 'updatedAt', 'updatedBy'])
           && d.open is bool
           && int(d.firstHour, 0, 23) && int(d.lastHour, d.firstHour, 23)
           && int(d.windowDays, 1, 60) && int(d.cancelLimitMin, 0, 2880)
-          && int(d.holdMin, 5, 60) && int(d.maxPerDay, 1, 16)
           && d.contactWhatsapp is string && d.contactWhatsapp.matches('^(55[0-9]{10,11})?$')
           && stamped(d);
       }
+    }
+    // Chave Pix de quem recebe: a equipe vê; só o servidor grava (confere o formato).
+    match /settings/courtsPix {
+      allow read: if isManager();
+      allow write: if false;
     }
     match /courts/{id} {
       allow read: if resource.data.active == true || isManager();
@@ -268,10 +272,6 @@ service cloud.firestore {
       allow write: if false;
     }
     match /bookings/{id} {
-      allow read: if isOwner() || isManager();
-      allow write: if false;
-    }
-    match /payments/{id} {
       allow read: if isOwner() || isManager();
       allow write: if false;
     }

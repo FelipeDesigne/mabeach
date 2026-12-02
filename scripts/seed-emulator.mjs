@@ -82,7 +82,9 @@ await db.doc('settings/public').set({ callCooldownMin: 5, googleReviewUrl: '', i
 await db.doc('settings/ops').set({ routing: 'round_robin', escalateAfterMin: 0, ownerAfterMin: 0, qrBaseUrl: '', ...stamp })
 
 // Quadras de teste (conta de cliente: crie pela tela /quadras/entrar).
-await db.doc('settings/courts').set({ open: true, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, holdMin: 15, maxPerDay: 1, contactWhatsapp: '', ...stamp })
+await db.doc('settings/courts').set({ open: true, firstHour: 7, lastHour: 22, windowDays: 7, cancelLimitMin: 60, contactWhatsapp: '5543999990000', ...stamp })
+// Chave Pix de mentira (só no emulador), para o QR code dos pedidos aparecer.
+await db.doc('settings/courtsPix').set({ keyType: 'random', key: '123e4567-e12b-12d1-a456-426655440000', name: 'MA Beach Teste', city: 'Curitiba', ...stamp })
 const courts = [['Vista panorâmica', 4000], ['Central', 3000], ['Central', 3000], ['Lateral do muro', 3000]]
 for (const [i, [description, price]] of courts.entries()) {
   await db.doc(`courts/quadra${i + 1}`).set({ name: `Quadra ${i + 1}`, description, price, order: (i + 1) * 10, active: true, photoPath: null, photoUrl: null, ...stamp })

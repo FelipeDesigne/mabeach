@@ -25,43 +25,37 @@ export const MAX_PHOTOS = 8
 export const allPhotos = (c: Court) => [...(c.photoUrl ? [c.photoUrl] : []), ...(c.photos ?? []).map((p) => p.url)]
 export type CourtDay = { date: string; slots: Slots }
 
-export type Booking = {
+/** Pedido esperando a equipe: valor no Pix, crédito descontado, código do pedido e o Pix copia e cola. */
+export type CourtRequest = { amount: number; creditUsed: number; code: string; pix: string | null; at: Timestamp }
+type Block = { courtId: string; courtName: string; date: string; hour: number; hours: number; price: number }
+
+export type Booking = Block & {
   id: string
   uid: string
   customerName: string
   customerPhone: string
-  courtId: string
-  courtName: string
-  date: string
-  hour: number
   startAt: Timestamp
-  price: number
-  status: 'pending' | 'paid' | 'cancelled' | 'expired'
+  /** pending = esperando a equipe confirmar; paid = confirmada. */
+  status: 'pending' | 'paid' | 'cancelled' | 'refused' | 'expired'
   funds: Funds
-  paymentId: string | null
+  request: CourtRequest | null
+  /** Troca para uma quadra mais cara, esperando a equipe confirmar a diferença. */
+  change: (Block & CourtRequest) | null
+  waiting?: boolean
   paidAt?: Timestamp
   cancelledBy?: 'customer' | 'staff'
-  refund?: { pix: number; credit: number; pixDone: boolean }
-  change?: { courtId: string; courtName: string; date: string; hour: number; price: number; creditUsed: number; paymentId: string } | null
+  refusedReason?: string
+  lastChangeRefused?: string | boolean
+  refund?: { pix: number; credit: number; pixDone: boolean; notReceived?: boolean }
 }
 
-export type Payment = {
-  id: string
-  uid: string
-  bookingId: string
-  kind: 'booking' | 'change'
-  amount: number
-  provider: 'simulated' | 'mercadopago'
-  qrText: string | null
-  status: 'pending' | 'paid' | 'expired' | 'cancelled' | 'refunded'
-  expiresAt: Timestamp
-}
+export type Refund = { id: string; uid: string; customerName: string; customerPhone: string; bookingId: string; amount: number; kind: 'cancel' | 'claimed'; status: 'pending' | 'done' | 'dismissed'; createdAt: Timestamp | null }
 
 export type Customer = { id: string; name: string; phone: string; credit: number; tester?: boolean; createdAt?: Timestamp }
 export type CreditEntry = { id: string; delta: number; reason: 'used' | 'returned' | 'cancelled' | 'change'; bookingId: string; at: Timestamp | null }
 export const CREDIT_REASON: Record<CreditEntry['reason'], string> = {
   used: 'Usado em uma reserva',
-  returned: 'Devolvido (pagamento não concluído)',
+  returned: 'Devolvido (pedido não confirmado)',
   cancelled: 'Reserva cancelada',
   change: 'Troca para uma quadra mais barata',
 }

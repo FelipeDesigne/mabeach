@@ -3,6 +3,7 @@ import { BellRing, ChartColumn, History, LogOut, Map, Monitor, QrCode, Settings,
 import { useAuth } from '../auth/AuthProvider'
 import { ROLE_LABEL } from '../../types'
 import { UpdateBanner } from '../pwa/UpdateBanner'
+import { useCourtsTodo } from './courtsTodo'
 
 const LINKS = [
   { to: '/admin/relatorios', label: 'Relatórios', icon: ChartColumn, adminOnly: false },
@@ -19,6 +20,8 @@ const LINKS = [
 export function AdminLayout() {
   const { role, profile, signOut } = useAuth()
   const links = LINKS.filter((l) => !l.adminOnly || role === 'admin')
+  // Pedidos de quadra esperando confirmação e devoluções a fazer.
+  const courtsTodo = useCourtsTodo()
   const item = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors ${
       isActive ? 'bg-navy text-beige' : 'text-navy hover:bg-beige-200'
@@ -39,6 +42,11 @@ export function AdminLayout() {
             <NavLink key={l.to} to={l.to} className={item}>
               <l.icon className="size-4" aria-hidden />
               {l.label}
+              {l.to === '/admin/quadras' && courtsTodo > 0 && (
+                <span className="ml-auto rounded-full bg-danger px-2 py-0.5 text-xs text-white tabular-nums" aria-label={`${courtsTodo} pendentes`}>
+                  {courtsTodo}
+                </span>
+              )}
             </NavLink>
           ))}
           <Link to="/balcao" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold whitespace-nowrap hover:bg-beige-200">
