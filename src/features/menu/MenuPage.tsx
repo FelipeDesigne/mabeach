@@ -92,6 +92,7 @@ export function MenuPage() {
         {hasTable && (
           <p className="mt-4 inline-flex rounded-full bg-navy px-4 py-1.5 text-sm font-semibold text-beige">{tableName(table.label)}</p>
         )}
+        <p className="mt-3 text-sm font-medium">Não cobramos taxa de garçom.</p>
       </header>
 
       {(bannerUrl || featured.length > 0) && (
