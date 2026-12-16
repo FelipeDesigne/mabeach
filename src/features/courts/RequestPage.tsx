@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, Navigate, useParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { doc } from 'firebase/firestore'
 import { AlertTriangle, CircleCheck, Clock, Copy, FileCheck2, MessageCircle, Upload } from 'lucide-react'
 import { errorMessage } from '../../lib/firebase'
@@ -356,8 +356,12 @@ function ExpiredNoReceipt({ b }: { b: Booking }) {
   )
 }
 
-/** Cancelar pedido (ou desistir da troca) antes da confirmação: se já pagou, o MA Beach confere e devolve. */
+/**
+ * Cancelar pedido (ou desistir da troca) antes da confirmação. Pedido já pago não volta em dinheiro:
+ * a pessoa reagenda para outro dia ou horário. Na troca, a diferença paga volta (o MA Beach confere e devolve).
+ */
 function CancelPending({ b, kind, onClose }: { b: Booking; kind: 'booking' | 'change'; onClose: () => void }) {
+  const navigate = useNavigate()
   const [busy, setBusy] = useState<'' | 'paid' | 'unpaid'>('')
   const [error, setError] = useState('')
   const amount = kind === 'change' ? b.change!.amount : b.request!.amount
@@ -382,9 +386,15 @@ function CancelPending({ b, kind, onClose }: { b: Booking; kind: 'booking' | 'ch
         <Button variant="secondary" onClick={() => go(false)} busy={busy === 'unpaid'} disabled={!!busy}>
           Não, ainda não paguei
         </Button>
-        <Button variant="secondary" onClick={() => go(true)} busy={busy === 'paid'} disabled={!!busy}>
-          Sim, quero o dinheiro de volta
-        </Button>
+        {kind === 'booking' ? (
+          <Button variant="secondary" onClick={() => navigate(`/quadras/horarios?trocar=${b.id}&dia=${b.date}`)} disabled={!!busy}>
+            Quero reagendar meu horário
+          </Button>
+        ) : (
+          <Button variant="secondary" onClick={() => go(true)} busy={busy === 'paid'} disabled={!!busy}>
+            Sim, quero o dinheiro de volta
+          </Button>
+        )}
         <Button variant="ghost" onClick={onClose} disabled={!!busy}>
           Voltar
         </Button>

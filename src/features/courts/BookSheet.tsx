@@ -83,7 +83,7 @@ export function BookSheet({ pick, changing, slots, credit, now, onClose }: Sheet
           ? `Sua reserva tem ${hoursLabel(hours)} e algum horário a partir das ${hour}h está ocupado. Escolha outro início.`
           : 'Esse horário acabou de ser reservado. Escolha outro.'
         : pendingChange && diff !== 0
-          ? 'Seu pedido ainda não foi confirmado. Para trocar para uma quadra de outro valor, cancele o pedido e faça outro.'
+          ? `Seu pedido ainda não foi confirmado: dá para reagendar só para um horário de mesmo valor (${money(changing!.price)}). Escolha outra quadra ou outro horário.`
           : ''
   const step = 'flex size-11 items-center justify-center rounded-full bg-white ring-1 ring-line disabled:opacity-40'
   const label = !user

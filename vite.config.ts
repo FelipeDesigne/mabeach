@@ -1,12 +1,43 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+
+/**
+ * WhatsApp e redes sociais leem só o HTML (não rodam o app). Gera `quadras.html`, igual ao `index.html`
+ * mas com título e descrição das quadras; o `firebase.json` entrega ele em /quadras.
+ */
+function courtsPage(): Plugin {
+  const swaps: [RegExp, string][] = [
+    [/<title>[^<]*<\/title>/, '<title>Quadras | MA Beach</title>'],
+    [/(<meta name="description" content=")[^"]*/, '$1Agende seu horário nas quadras de areia do MA Beach.'],
+    [/(<meta property="og:title" content=")[^"]*/, '$1Quadras de areia | MA Beach'],
+    [/(<meta property="og:description" content=")[^"]*/, '$1Agende seu horário nas quadras de areia do MA Beach.'],
+    [/(<meta property="og:url" content=")[^"]*/, '$1https://mabeach.com.br/quadras'],
+    [/<noscript>[^<]*<\/noscript>/, '<noscript>Ative o JavaScript para agendar sua quadra no MA Beach.</noscript>'],
+  ]
+  return {
+    name: 'mab-courts-page',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const index = bundle['index.html']
+      if (!index || index.type !== 'asset') throw new Error('index.html não foi gerado')
+      let html = String(index.source)
+      for (const [from, to] of swaps) {
+        if (!from.test(html)) throw new Error(`quadras.html: não achei ${from}`)
+        html = html.replace(from, to)
+      }
+      this.emitFile({ type: 'asset', fileName: 'quadras.html', source: html })
+    },
+  }
+}
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    courtsPage(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src/sw',

@@ -232,7 +232,7 @@ export async function change(uid: string, bookingId: string, input: Target, now 
     const diff = to.price - b.price
 
     if (b.status === 'pending') {
-      if (diff !== 0) throw new HttpsError('failed-precondition', 'Seu pedido ainda não foi confirmado. Para trocar para uma quadra de outro valor, cancele o pedido e faça outro.')
+      if (diff !== 0) throw new HttpsError('failed-precondition', 'Seu pedido ainda não foi confirmado: dá para reagendar só para um horário de mesmo valor.')
       moveSlots(tx, b, to, bookingId, 'h', fromSlots)
       const due = b.request?.receipt ? null : (b.request?.receiptDue?.toMillis() ?? null)
       tx.update(ref, { ...blockFields(to), pendingUntil: untilOf(due, endOf(to)), history: FieldValue.arrayUnion(historyOf(b)), updatedAt: stamp() })

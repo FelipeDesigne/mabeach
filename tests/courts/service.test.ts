@@ -249,13 +249,13 @@ describe('trocar de quadra', () => {
     expect(await slotOf('q1')).toBeUndefined()
   })
 
-  it('pedido ainda não aceito: troca na hora para o mesmo valor; outro valor pede para refazer', async () => {
+  it('pedido ainda não aceito: troca na hora para o mesmo valor; outro valor não dá', async () => {
     const { bookingId } = await book('ana', req('q3', 2), NOW)
     await change('ana', bookingId, slot('q2'), NOW)
     expect(await booking(bookingId)).toMatchObject({ status: 'pending', courtId: 'q2' })
     expect((await slotOf('q2', 20)).s).toBe('h')
     expect(await slotOf('q3', 19)).toBeUndefined()
-    await expect(change('ana', bookingId, slot('q1'), NOW)).rejects.toThrow(/cancele o pedido/)
+    await expect(change('ana', bookingId, slot('q1'), NOW)).rejects.toThrow(/mesmo valor/)
   })
 
   it('horário ocupado, prazo vencido ou reserva de outra pessoa: nada muda', async () => {
