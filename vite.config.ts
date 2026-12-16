@@ -14,6 +14,11 @@ function courtsPage(): Plugin {
     [/(<meta property="og:title" content=")[^"]*/, '$1Quadras de areia | MA Beach'],
     [/(<meta property="og:description" content=")[^"]*/, '$1Agende seu horário nas quadras de areia do MA Beach.'],
     [/(<meta property="og:url" content=")[^"]*/, '$1https://mabeach.com.br/quadras'],
+    // Imagem com "AGENDAMENTO DE QUADRAS" em cima da logo (gerada por scripts/make-og-quadras.py).
+    [/(<meta property="og:image" content=")[^"]*/, '$1https://mabeach.com.br/og-quadras.jpg'],
+    [/(<meta property="og:image:secure_url" content=")[^"]*/, '$1https://mabeach.com.br/og-quadras.jpg'],
+    [/(<meta property="og:image:alt" content=")[^"]*/, '$1Agendamento de quadras do MA Beach'],
+    [/(<meta name="twitter:image" content=")[^"]*/, '$1https://mabeach.com.br/og-quadras.jpg'],
     [/<noscript>[^<]*<\/noscript>/, '<noscript>Ative o JavaScript para agendar sua quadra no MA Beach.</noscript>'],
   ]
   return {
